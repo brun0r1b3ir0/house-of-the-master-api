@@ -25,7 +25,7 @@
 | 15 | **Esquivar** e **Língua Nativa** acompanham DES e EDU ao vivo. Por isso a ficha guarda o *ganho* acima do inicial em todas as perícias. |
 | 16 | **Primórdios** é perícia sem categoria (`DESCONHECIDA`). **Lidar com Animais** é o nome oficial da perícia (o +20 do Lobisomem vale para ela). **Olfato** é exclusiva do Lobisomem. Atletismo e Investigar não existem. |
 | 17 | **Perícia mágica** = a raça dá bônus nela. Não é guardada, é calculada. |
-| 18 | **Esquivar** usa a DES **digitada** (não a efetiva). |
+| 18 | **Esquivar** usa a DES **digitada** (não a efetiva). Exceção: no **Vampiro** o valor inicial é cravado em **60** (= 120/2) e não acompanha a DES, porque FOR/DES do vampiro vão subir com a idade e a Esquivar não pode subir junto. |
 | 19 | **EH** conta as perícias pelo valor digitado, inclusive as mágicas (o bônus da raça não entra no valor digitado). |
 
 ---
@@ -42,7 +42,7 @@
 | tipo | enum `PJ` \| `NPC` | |
 | nome | String | |
 | ocupacao | String | |
-| raca | enum nulo: `HUMANO, CACADOR, BRUXO, VAMPIRO, LOBISOMEM, VIAJANTE` | o campo "Jogador" do mock é derivado de `dono.nome` |
+| raca | enum **não nulo** (default `HUMANO`): `HUMANO, CACADOR, BRUXO, VAMPIRO, LOBISOMEM, VIAJANTE`. Não existe ficha sem raça: quem não tem raça sobrenatural é HUMANO. No POST, `raca` ausente, `null`, `""` ou só espaços grava `HUMANO`; valor inválido é 400 | o campo "Jogador" do mock é derivado de `dono.nome` |
 | estado | JSONB | ver 2.2 |
 | arquivada | boolean | ficha de quem saiu da campanha fica arquivada, não apagada |
 | criadaEm / atualizadaEm | timestamp | |
@@ -63,11 +63,17 @@ Só dados que alguém digitou. **Nada calculado é salvo** (efetivo, ½, ⅕, PV
   "abates":      { "vampiros": 0, "outros": 0 },
   "overrides":   {},
   "regenOverrides": {},
-  "condicoes":   { "chave-da-condicao-nova": 0 }
+  "condicoes":   { "chave-da-condicao-nova": 0 },
+  "criacao":     { "concluida": false }
 }
 ```
 
 `condicoes` guarda o valor de cada condição do catálogo novo (contador ou liga/desliga), indexada pela chave.
+
+`criacao` (criação de personagem):
+- PJ nova: `{ "concluida": false }` (o front mostra "Criação não concluída"). NPCs e fichas antigas: ausente/`null`.
+- Depois de `POST .../criacao/concluir`: `{ "concluida": true, "profissaoAtributos": [principal, secundario], "periciasProfissao": [7 nomes], "snapshot": { "atributos": {...}, "ganhos": { "profissao": {...}, "interesse": {...} } }, "concluidaEm": "<ISO-8601>" }`.
+- Não é editável pelo PATCH; só o endpoint de conclusão o altera.
 
 Hibernate 6: `@JdbcTypeCode(SqlTypes.JSON)` no campo. Funciona no Postgres (`jsonb`) e no H2 dos testes.
 
@@ -97,7 +103,7 @@ A coluna "Mágico" **não é guardada**: a perícia é mágica quando a raça do
 | anterior / novo | JSON | |
 | em | timestamp | |
 
-**Anti-flood (o Mestre não é inundado):** se o último evento do mesmo campo da ficha é do mesmo autor e tem menos de 30 s (`hotm.ficha.log.janela-juncao-segundos`), o backend atualiza esse evento (mantém `anterior` do primeiro, troca `novo` e `em`) em vez de criar outro. Ex.: PV 10→8→7→6 vira uma linha "PV 10 → 6". Se a junção voltar ao valor original, o evento é apagado. Só gera evento o campo que de fato mudou; ops repetidas no mesmo campo, no mesmo PATCH, viram um evento só. O Mestre consulta o log quando quiser; não há push por padrão.
+**Anti-flood (o Mestre não é inundado):** se o último evento do mesmo campo da ficha é do mesmo autor e tem menos de 30 s (`hotm.ficha.log.janela-juncao-segundos`), o backend atualiza esse evento (mantém `anterior` do primeiro, troca `novo` e `em`) em vez de criar outro. Ex.: PV 10→8→7→6 vira uma linha "PV 10 → 6". Se a junção voltar ao valor original, o evento é apagado. Só gera evento o campo que de fato mudou; ops repetidas no mesmo campo, no mesmo PATCH, viram um evento só. **Exceção:** a troca de `raca` nunca é juntada (trocar e voltar em menos de 30 s deixa os dois registros). A conclusão da criação gera um único evento `criacao.concluida` (`false → true`). O Mestre consulta o log quando quiser; não há push por padrão.
 
 ### 2.5 Catálogos (do sistema War If, versionados no repositório)
 
@@ -185,6 +191,7 @@ Padrão já usado no projeto: quem não deve saber que o recurso existe recebe 4
 | DELETE | `/campanhas/{cid}/fichas/{fid}` | arquiva |
 | GET | `/campanhas/{cid}/fichas/{fid}/eventos?antes=...&limite=...` | log paginado, mais recentes primeiro (`antes` = cursor ISO-8601; `limite` padrão 50, máximo 200) |
 | GET | `/campanhas/{cid}/sistema` | catálogos (perícias, condições novas) |
+| POST | `/campanhas/{cid}/fichas/{fid}/criacao/concluir` | conclui a criação de personagem (atômico; ver 4.1) |
 
 PATCH recebe uma lista de operações, cada uma com **campo da lista permitida** + valor:
 
@@ -198,7 +205,7 @@ PATCH recebe uma lista de operações, cada uma com **campo da lista permitida**
 |---|---|
 | `nome` | texto não vazio, até 120 caracteres |
 | `ocupacao` | texto até 120 caracteres, ou `null` |
-| `raca` | `HUMANO`, `CACADOR`, `BRUXO`, `VAMPIRO`, `LOBISOMEM`, `VIAJANTE` ou `null` |
+| `raca` | `HUMANO`, `CACADOR`, `BRUXO`, `VAMPIRO`, `LOBISOMEM`, `VIAJANTE`; `null`, `""` ou só espaços valem como `HUMANO` |
 | `estagioSanidade` | um dos 8 estágios (`PLENITUDE` … `INFERNO`) |
 | `atributos.<FOR\|CON\|TAM\|DES\|APA\|INT\|POD\|EDU>` | inteiro 0–9999 |
 | `atuais.<PV\|PE\|PM\|SAN\|SRT>` | inteiro 0–9999 (sem validar contra o máximo) |
@@ -207,7 +214,7 @@ PATCH recebe uma lista de operações, cada uma com **campo da lista permitida**
 | `perdaPermanenteTam` | inteiro 0–9999 |
 | `flags.<verbena\|colapsoMagico>` | `true` / `false` |
 | `condicoes.<chave>` | inteiro 0–9999; chave `^[a-z0-9]+(-[a-z0-9]+)*$`, até 64 caracteres |
-| `pericias.<nome>.ganho` | inteiro 0–9999; a perícia precisa existir na ficha |
+| `pericias.<nome>.ganho` | inteiro 0–9999; a perícia precisa existir na ficha. `pericias.Olfato.ganho` só se a raça (corrente no PATCH) for `LOBISOMEM` |
 | `alcateia.ativa` | `true` / `false` |
 | `alcateia.membros` | inteiro 0–9999 |
 | `alcateia.papel` | `membro`, `alfa`, `alfa-secundario` |
@@ -220,9 +227,40 @@ PATCH recebe uma lista de operações, cada uma com **campo da lista permitida**
 - Até 100 ops por PATCH; caminho do campo até 200 caracteres.
 - Atômico: se qualquer op for inválida, nenhuma é aplicada (a resposta indica qual: `ops[i]`).
 - Ordem das verificações: participação (404), permissão (403), validação (400).
+- Ops avaliadas NA ORDEM: `raca → LOBISOMEM` seguida de `pericias.Olfato.ganho` passa; a ordem inversa dá 400.
+- Trocar a `raca` para algo diferente de `LOBISOMEM` zera `ganho` e `ganhoTreino` de Olfato na mesma transação (com eventos no log). `ganhoTreino` continua fora da lista do PATCH.
+- `VAMPIRO` é permanente: com a raça corrente `VAMPIRO`, trocar para outra raça (inclusive `null`/`""`, que valem como `HUMANO`) dá 400 ("A raça Vampiro é permanente e não pode ser trocada."), inclusive dentro do mesmo PATCH que acabou de transformar. `VAMPIRO → VAMPIRO` não é erro e não muda nada.
+- Transformação (de outra raça para `VAMPIRO`): grava `atributos.FOR = 120` e `atributos.DES = 120` na mesma transação, com eventos no log. Criar a ficha (POST) já como `VAMPIRO` também grava FOR = DES = 120.
+- FOR e DES de vampiro são fixas: com a raça corrente `VAMPIRO`, `atributos.FOR`/`atributos.DES` com valor 120 é no-op (não é erro nem gera evento); qualquer outro valor dá 400 ("FOR e DES de vampiro são fixas em 120 e não podem ser alteradas."), inclusive logo após a transformação no mesmo PATCH. Uma op de FOR/DES ANTES da transformação passa, e a transformação a sobrescreve com 120.
 - Log: só gera evento o campo que de fato mudou; remover uma exceção gera evento com `novo = null`; `null` numa exceção que não existe não muda nada.
 - "Atual ≤ máximo" é clampado no frontend (o máximo depende do cálculo).
 - Como só o dono escreve em PJ, não há disputa de edição; sem controle de versão por enquanto (última escrita vence).
+
+### 4.1 Conclusão da criação
+
+`POST /campanhas/{cid}/fichas/{fid}/criacao/concluir`
+
+```json
+{
+  "atributos": { "FOR": 50, "CON": 50, "TAM": 60, "DES": 70, "APA": 50, "INT": 70, "POD": 50, "EDU": 60 },
+  "profissao": { "principal": "DES", "secundario": "EDU", "pericias": ["... 7 nomes"] },
+  "ganhos": { "profissao": { "Furtividade": 60 }, "interesse": { "Medicina": 50 } }
+}
+```
+
+Respostas: 200 com a ficha completa (mesmo formato do GET). Erros em texto simples, nesta ordem: 404 (não participante, outro jogador, ficha arquivada ou de outra campanha), 403 (Mestre numa PJ), 409 "Esta ficha não está em criação." (já concluída, NPC, ficha antiga sem `criacao`), 400 (regras).
+
+Regras (o servidor recalcula tudo com os atributos recebidos):
+- 8 atributos, cada um 15–90, soma exatamente 460 (ficha antiga ainda sem raça conclui e fica gravada como HUMANO).
+- **Vampiro:** FOR e DES ficam fora da distribuição e são gravadas em 120. Os outros 6 (CON, TAM, APA, INT, POD, EDU) vão de 15 a 90 e somam exatamente 345 (= 460 − 2 × 57,5). FOR e DES são opcionais no corpo; se vierem, têm de ser 120 (senão 400).
+- `principal` ∈ {FOR, DES, APA, EDU, INT}; `secundario` ∈ {EDU, INT}; iguais (EDU+EDU, INT+INT) valem 4× o atributo.
+- `profissao.pericias`: 7 nomes distintos do catálogo, ao menos 1 INTERPESSOAL.
+- Primórdios nunca recebe pontos na criação (nem entre as 7, nem em `ganhos`); Olfato só para LOBISOMEM.
+- `ganhos.profissao` só nas 7; `ganhos.interesse` em qualquer perícia permitida à raça; pontos inteiros de 1 a 80.
+- Valor final = valorInicial (Esquivar = ⌊DES/2⌋, ou 60 no Vampiro; Língua Nativa = EDU, com os atributos digitados) + pontos ≤ 80, para cada perícia que recebe pontos.
+- Orçamentos: profissão = 2×principal + 2×secundario; interesse = 2×INT. No Vampiro, FOR e DES valem 57,5 no orçamento de profissão (não 120): principal FOR ou DES rende 115. Gasto ≤ orçamento. Sobra só é aceita quando o teto de 80 impede de colocar o resto em qualquer perícia elegível; senão, 400 "Faltam gastar N pontos de …".
+
+Efeito (uma transação): grava os 8 atributos; o `ganho` de cada perícia passa a ser profissão + interesse (as demais voltam a 0; ganhos anteriores são substituídos); `estado.criacao` vira concluída (formato em 2.2); um único evento `criacao.concluida` no log.
 
 ---
 
