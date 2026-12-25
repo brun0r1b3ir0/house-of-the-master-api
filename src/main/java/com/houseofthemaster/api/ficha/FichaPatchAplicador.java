@@ -28,10 +28,11 @@ public class FichaPatchAplicador {
 
     static final Pattern CHAVE_CONDICAO = Pattern.compile("^[a-z0-9]+(-[a-z0-9]+)*$");
 
+    private static final String PAPEL_CACADOR = "papelCacador";
     private static final String PREFIXO_PERICIAS = "pericias.";
     private static final String SUFIXO_GANHO = ".ganho";
 
-    /** Onde uma op lê e escreve na ficha. Valores no formato do log: Integer, String, Boolean ou null. */
+    /** Onde uma op lê e escreve na ficha. Valores no formato do log: Integer, String, Boolean, List<String> ou null. */
     interface Alvo {
         Object ler(Ficha ficha);
 
@@ -55,6 +56,9 @@ public class FichaPatchAplicador {
      * raca null, "" ou só espaços vale como HUMANO. VAMPIRO é permanente: sair dele (inclusive para
      * null/"") é 400. Entrar nele (transformação) acrescenta, logo após a op de raça, atributos.FOR = 120 e atributos.DES = 120. Com a raça corrente VAMPIRO,
      * atributos.FOR e atributos.DES só aceitam 120 (no-op); outro valor é 400.
+     * papelCacador só aceita um papel com a raça corrente CACADOR (null ou vazio passa em qualquer raça).
+     * Trocar CACADOR por outra raça acrescenta, logo após a op de raça, papelCacador = null; marca e
+     * abates não mudam.
      */
     public List<Alteracao> validar(Ficha ficha, List<OpPatch> ops) {
         List<Alteracao> alteracoes = new ArrayList<>();
@@ -80,6 +84,9 @@ public class FichaPatchAplicador {
             alteracoes.add(alteracao);
             if (nova != racaCorrente && nova != Raca.LOBISOMEM) {
                 alteracoes.addAll(zerarOlfato(ficha));
+            }
+            if (racaCorrente == Raca.CACADOR && nova != Raca.CACADOR) {
+                alteracoes.add(new Alteracao(PAPEL_CACADOR, alvoPapelCacador(), null));
             }
             if (RegrasRaca.transformaEmVampiro(racaCorrente, nova)) {
                 alteracoes.addAll(transformarEmVampiro());
@@ -140,6 +147,8 @@ public class FichaPatchAplicador {
                     alvoEstado(e -> nomeOuNull(e.getEstagioSanidade()),
                         (e, v) -> e.setEstagioSanidade(EstagioSanidade.valueOf((String) v))),
                     enumeracao(valor, EstagioSanidade.class, false));
+            case PAPEL_CACADOR:
+                return new Alteracao(campo, alvoPapelCacador(), papelCacador(valor, racaCorrente));
             case "perdaPermanenteTam":
                 return new Alteracao(campo,
                     alvoEstado(FichaEstado::getPerdaPermanenteTam, (e, v) -> e.setPerdaPermanenteTam((Integer) v)),
@@ -168,7 +177,7 @@ public class FichaPatchAplicador {
                 inteiro(valor, FichaLimites.VALOR_MAXIMO));
             case "abates" -> new Alteracao(campo,
                 alvoMapa(FichaEstado::getAbates, FichaEstado::setAbates, chaveConhecida(chave, FichaEstado.ABATES)),
-                inteiro(valor, FichaLimites.VALOR_MAXIMO));
+                inteiro(valor, FichaLimites.ABATES_MAXIMO));
             case "overrides" -> new Alteracao(campo,
                 alvoMapaRemovivel(FichaEstado::getOverrides, FichaEstado::setOverrides,
                     chaveConhecida(chave, FichaEstado.OVERRIDES)),
@@ -178,6 +187,7 @@ public class FichaPatchAplicador {
                     chaveConhecida(chave, FichaEstado.REGEN_OVERRIDES)),
                 inteiroOuNulo(valor, FichaLimites.REGEN_OVERRIDE_MAXIMO));
             case "alcateia" -> validarAlcateia(campo, chave, valor);
+            case "marca" -> validarMarca(campo, chave, valor);
             case "pericias" -> validarPericia(ficha, campo, valor, racaCorrente);
             default -> throw naoPermitido();
         };
@@ -208,6 +218,20 @@ public class FichaPatchAplicador {
             case "linhagem" -> new Alteracao(campo,
                 alvoAlcateia(FichaEstado.Alcateia::getLinhagem, (a, v) -> a.setLinhagem((String) v)),
                 opcao(valor, FichaLimites.LINHAGENS_ALCATEIA));
+            default -> throw naoPermitido();
+        };
+    }
+
+    /** A Marca vale em qualquer raça. runas é sempre a lista inteira (substitui a anterior). */
+    private static Alteracao validarMarca(String campo, String chave, JsonNode valor) {
+        return switch (chave) {
+            case "nivel" -> new Alteracao(campo,
+                alvoMarca(FichaEstado.Marca::getNivel, (m, v) -> m.setNivel((Integer) v)),
+                inteiro(valor, FichaLimites.MARCA_NIVEL_MAXIMO));
+            case "runas" -> new Alteracao(campo, alvoRunas(), runas(valor));
+            case "regeneracao" -> new Alteracao(campo,
+                alvoMarca(FichaEstado.Marca::getRegeneracao, (m, v) -> m.setRegeneracao((Integer) v)),
+                inteiro(valor, FichaLimites.REGENERACAO_MAXIMA));
             default -> throw naoPermitido();
         };
     }
@@ -248,7 +272,10 @@ public class FichaPatchAplicador {
         Map<String, Object> finais = new LinkedHashMap<>();
         for (Alteracao alteracao : alteracoes) {
             Object atual = alteracao.alvo().ler(ficha);
-            originais.putIfAbsent(alteracao.campo(), atual);
+            // containsKey, e não putIfAbsent: este trata original null como ausente e o sobrescreveria.
+            if (!originais.containsKey(alteracao.campo())) {
+                originais.put(alteracao.campo(), atual);
+            }
             if (!Objects.equals(atual, alteracao.novo())) {
                 alteracao.alvo().escrever(ficha, alteracao.novo());
             }
@@ -295,6 +322,44 @@ public class FichaPatchAplicador {
             throw new IllegalArgumentException("deve ser um de " + permitidas + ".");
         }
         return valor.stringValue();
+    }
+
+    /** null, "" ou só espaços = sem papel, em qualquer raça; um papel só com a raça corrente CACADOR. */
+    private static String papelCacador(JsonNode valor, Raca racaCorrente) {
+        if (valor.isNull() || (valor.isString() && valor.stringValue().isBlank())) {
+            return null;
+        }
+        String papel = enumeracao(valor, PapelCacador.class, true);
+        if (racaCorrente != Raca.CACADOR) {
+            throw new IllegalArgumentException(RegrasRaca.MENSAGEM_PAPEL_CACADOR);
+        }
+        return papel;
+    }
+
+    /** Lista nova e imutável com os textos sem espaços nas pontas, na ordem enviada. */
+    private static List<String> runas(JsonNode valor) {
+        if (!valor.isArray()) {
+            throw new IllegalArgumentException("deve ser uma lista de textos.");
+        }
+        if (valor.size() > FichaLimites.RUNAS_MAXIMAS) {
+            throw new IllegalArgumentException("deve ter no máximo " + FichaLimites.RUNAS_MAXIMAS + " runas.");
+        }
+        List<String> runas = new ArrayList<>();
+        for (JsonNode item : valor) {
+            if (!item.isString()) {
+                throw new IllegalArgumentException("cada runa deve ser um texto.");
+            }
+            String runa = item.stringValue().strip();
+            if (runa.isEmpty()) {
+                throw new IllegalArgumentException("uma runa não pode ficar em branco.");
+            }
+            if (runa.length() > FichaLimites.RUNA_MAXIMA) {
+                throw new IllegalArgumentException(
+                    "cada runa deve ter no máximo " + FichaLimites.RUNA_MAXIMA + " caracteres.");
+            }
+            runas.add(runa);
+        }
+        return List.copyOf(runas);
     }
 
     private static Boolean booleano(JsonNode valor) {
@@ -422,6 +487,30 @@ public class FichaPatchAplicador {
                 }
                 escrever.accept(e.getAlcateia(), v);
             });
+    }
+
+    /** Campo da marca; se a ficha não tiver marca, ela é criada com os valores iniciais. */
+    private static Alvo alvoMarca(Function<FichaEstado.Marca, Object> ler,
+                                  BiConsumer<FichaEstado.Marca, Object> escrever) {
+        return alvoEstado(
+            e -> e.getMarca() == null ? null : ler.apply(e.getMarca()),
+            (e, v) -> {
+                if (e.getMarca() == null) {
+                    e.setMarca(FichaDefaults.marcaInicial());
+                }
+                escrever.accept(e.getMarca(), v);
+            });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Alvo alvoRunas() {
+        return alvoMarca(FichaEstado.Marca::getRunas, (m, v) -> m.setRunas((List<String>) v));
+    }
+
+    private static Alvo alvoPapelCacador() {
+        return alvoEstado(
+            e -> nomeOuNull(e.getPapelCacador()),
+            (e, v) -> e.setPapelCacador(v == null ? null : PapelCacador.valueOf((String) v)));
     }
 
     private static String nomeOuNull(Enum<?> valor) {

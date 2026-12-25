@@ -132,6 +132,67 @@ class MigrationsDadosPostgresTest {
         }
     }
 
+    // ---------- V5: marca e abates do Caçador ----------
+
+    @Test
+    void v5CompletaMarcaEAbatesSemTrocarOQueJaExisteEEIdempotente() throws Exception {
+        String schema = "teste_v5";
+        String completo = """
+            {"atuais": {"PV": 11}, "papelCacador": "RASTREADOR",
+             "marca": {"nivel": 1, "runas": ["Algiz"], "regeneracao": 3},
+             "abates": {"vampiros": 1, "bruxos": 2, "lobisomens": 3, "outros": 4}}
+            """;
+        String zerado = """
+            {"marca": {"nivel": 0, "runas": [], "regeneracao": 0},
+             "abates": {"vampiros": 0, "bruxos": 0, "lobisomens": 0, "outros": 0}}
+            """;
+        flyway(schema, "4").migrate();
+        UUID antiga = UUID.randomUUID();
+        UUID semNada = UUID.randomUUID();
+        UUID parcial = UUID.randomUUID();
+        UUID completa = UUID.randomUUID();
+        try (Connection conexao = conectar(schema)) {
+            Dono dono = inserirDono(conexao);
+            inserirFicha(conexao, antiga, dono, "HUMANO", """
+                {"atuais": {"PV": 11}, "abates": {"vampiros": 7, "outros": 5000}}
+                """);
+            inserirFicha(conexao, semNada, dono, "BRUXO", estado(50));
+            inserirFicha(conexao, parcial, dono, "CACADOR", """
+                {"marca": {"nivel": 1, "runas": ["Ehwaz"]}, "abates": {"bruxos": 2}}
+                """);
+            inserirFicha(conexao, completa, dono, "CACADOR", completo);
+        }
+
+        assertThat(flyway(schema, "5").migrate().migrationsExecuted).isEqualTo(1);
+
+        try (Connection conexao = conectar(schema)) {
+            // Antiga: completada, sem perder vampiros nem outros (inclusive acima do teto atual de 999).
+            assertThat(valor(conexao, antiga, "estado = cast(? as jsonb)", """
+                {"atuais": {"PV": 11},
+                 "marca": {"nivel": 0, "runas": [], "regeneracao": 0},
+                 "abates": {"vampiros": 7, "bruxos": 0, "lobisomens": 0, "outros": 5000}}
+                """)).isEqualTo("true");
+            // Sem marca nem abates: só ganha os dois; o resto do estado não muda.
+            assertThat(valor(conexao, semNada, "estado = cast(? as jsonb) || cast(? as jsonb)", estado(50), zerado))
+                .isEqualTo("true");
+            // Parcial: mantém o que tinha e recebe o que faltava.
+            assertThat(valor(conexao, parcial, "estado = cast(? as jsonb)", """
+                {"marca": {"nivel": 1, "runas": ["Ehwaz"], "regeneracao": 0},
+                 "abates": {"vampiros": 0, "bruxos": 2, "lobisomens": 0, "outros": 0}}
+                """)).isEqualTo("true");
+            // Completa: idêntica à inserida.
+            assertThat(valor(conexao, completa, "estado = cast(? as jsonb)", completo)).isEqualTo("true");
+
+            for (UUID ficha : new UUID[] {antiga, semNada, parcial, completa}) {
+                assertThat(valor(conexao, ficha, "atualizada_em = cast(? as timestamptz)", CRIADA_EM.toString()))
+                    .isEqualTo("true");
+            }
+
+            // Rodar o mesmo SQL de novo não muda nenhuma linha.
+            assertThat(executarScript(conexao, "db/migration/V5__cacador_marca_e_abates.sql")).isZero();
+        }
+    }
+
     // ---------- Auxiliares ----------
 
     private record Dono(UUID usuario, UUID campanha) {

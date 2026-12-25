@@ -10,6 +10,8 @@ public final class RegrasRaca {
 
     public static final String MENSAGEM_FOR_DES_VAMPIRO = "FOR e DES de vampiro são fixas em 120 e não podem ser alteradas.";
 
+    public static final String MENSAGEM_PAPEL_CACADOR = "O papel de Caçador só existe para a raça CACADOR.";
+
     /** FOR e DES de toda ficha VAMPIRO (gravados no POST, na transformação e na conclusão da criação). */
     public static final int FOR_DES_VAMPIRO = 120;
 

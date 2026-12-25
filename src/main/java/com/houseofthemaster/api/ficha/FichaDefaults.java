@@ -1,5 +1,6 @@
 package com.houseofthemaster.api.ficha;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -35,6 +36,7 @@ public final class FichaDefaults {
 
         estado.setAlcateia(alcateiaInicial());
 
+        estado.setMarca(marcaInicial());
         estado.setAbates(preencher(FichaEstado.ABATES, 0));
         estado.setOverrides(new LinkedHashMap<>());
         estado.setRegenOverrides(new LinkedHashMap<>());
@@ -56,6 +58,14 @@ public final class FichaDefaults {
         alcateia.setPapel("membro");
         alcateia.setLinhagem("normal");
         return alcateia;
+    }
+
+    public static FichaEstado.Marca marcaInicial() {
+        FichaEstado.Marca marca = new FichaEstado.Marca();
+        marca.setNivel(0);
+        marca.setRunas(new ArrayList<>());
+        marca.setRegeneracao(0);
+        return marca;
     }
 
     private static Map<String, Integer> preencher(Iterable<String> chaves, int valor) {
