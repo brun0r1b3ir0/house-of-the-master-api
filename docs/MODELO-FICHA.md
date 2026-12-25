@@ -60,7 +60,9 @@ Só dados que alguém digitou. **Nada calculado é salvo** (efetivo, ½, ⅕, PV
   "perdaPermanenteTam": 0,
   "flags":       { "verbena": false, "colapsoMagico": false },
   "alcateia":    { "ativa": false, "membros": 0, "papel": "membro", "linhagem": "normal" },
-  "abates":      { "vampiros": 0, "outros": 0 },
+  "papelCacador": null,
+  "marca":       { "nivel": 0, "runas": [], "regeneracao": 0 },
+  "abates":      { "vampiros": 0, "bruxos": 0, "lobisomens": 0, "outros": 0 },
   "overrides":   {},
   "regenOverrides": {},
   "condicoes":   { "chave-da-condicao-nova": 0 },
@@ -69,6 +71,10 @@ Só dados que alguém digitou. **Nada calculado é salvo** (efetivo, ½, ⅕, PV
 ```
 
 `condicoes` guarda o valor de cada condição do catálogo novo (contador ou liga/desliga), indexada pela chave.
+
+`papelCacador` é o papel do personagem Caçador (`MESTRE`, `RASTREADOR`, `COMBATENTE` ou `null`). Não é o papel do usuário na campanha (`MESTRE` / `JOGADOR`), que controla permissão: não dá nem tira acesso de ninguém.
+
+`marca` (A Marca do Caçador) e `abates` são só guardados: o servidor não sobe o nível da Marca, não calcula bônus nem EH e não conta turnos. Quem coordena `marca.nivel` e `abates` é a tela.
 
 `criacao` (criação de personagem):
 - PJ nova: `{ "concluida": false }` (o front mostra "Criação não concluída"). NPCs e fichas antigas: ausente/`null`.
@@ -219,7 +225,11 @@ PATCH recebe uma lista de operações, cada uma com **campo da lista permitida**
 | `alcateia.membros` | inteiro 0–9999 |
 | `alcateia.papel` | `membro`, `alfa`, `alfa-secundario` |
 | `alcateia.linhagem` | `normal`, `verdadeira` |
-| `abates.<vampiros\|outros>` | inteiro 0–9999 |
+| `papelCacador` | `MESTRE`, `RASTREADOR`, `COMBATENTE`, só com a raça (corrente no PATCH) `CACADOR`; `null`, `""` ou só espaços gravam `null`, em qualquer raça |
+| `marca.nivel` | inteiro 0–1, qualquer raça |
+| `marca.runas` | lista inteira de textos (substitui a anterior), qualquer raça; `[]` esvazia. Até 50 itens; cada texto de 1 a 40 caracteres, sem contar os espaços das pontas, que são retirados. Mantém a ordem e aceita repetidas |
+| `marca.regeneracao` | inteiro 0–10, qualquer raça |
+| `abates.<vampiros\|bruxos\|lobisomens\|outros>` | inteiro 0–999, qualquer raça (valor antigo acima de 999 continua gravado) |
 | `overrides.<PV\|PE\|PM\|MOV\|Corpo\|Conhecimento>` | inteiro 0–9999, ou `null` para **remover** a exceção (a chave sai do mapa) |
 | `regenOverrides.<PV\|PE\|PM>` | inteiro 0–99, ou `null` para **remover** a exceção |
 
@@ -229,6 +239,7 @@ PATCH recebe uma lista de operações, cada uma com **campo da lista permitida**
 - Ordem das verificações: participação (404), permissão (403), validação (400).
 - Ops avaliadas NA ORDEM: `raca → LOBISOMEM` seguida de `pericias.Olfato.ganho` passa; a ordem inversa dá 400.
 - Trocar a `raca` para algo diferente de `LOBISOMEM` zera `ganho` e `ganhoTreino` de Olfato na mesma transação (com eventos no log). `ganhoTreino` continua fora da lista do PATCH.
+- `papelCacador` segue a mesma ordem: `raca → CACADOR` seguida de `papelCacador` passa; a ordem inversa dá 400. Trocar `CACADOR` por outra raça volta `papelCacador` a `null` na mesma transação (com evento no log, se havia papel). `marca` e `abates` não são apagados na troca de raça: quem volta a ser Caçador recupera o nível e as runas.
 - `VAMPIRO` é permanente: com a raça corrente `VAMPIRO`, trocar para outra raça (inclusive `null`/`""`, que valem como `HUMANO`) dá 400 ("A raça Vampiro é permanente e não pode ser trocada."), inclusive dentro do mesmo PATCH que acabou de transformar. `VAMPIRO → VAMPIRO` não é erro e não muda nada.
 - Transformação (de outra raça para `VAMPIRO`): grava `atributos.FOR = 120` e `atributos.DES = 120` na mesma transação, com eventos no log. Criar a ficha (POST) já como `VAMPIRO` também grava FOR = DES = 120.
 - FOR e DES de vampiro são fixas: com a raça corrente `VAMPIRO`, `atributos.FOR`/`atributos.DES` com valor 120 é no-op (não é erro nem gera evento); qualquer outro valor dá 400 ("FOR e DES de vampiro são fixas em 120 e não podem ser alteradas."), inclusive logo após a transformação no mesmo PATCH. Uma op de FOR/DES ANTES da transformação passa, e a transformação a sobrescreve com 120.

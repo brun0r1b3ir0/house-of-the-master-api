@@ -130,7 +130,7 @@ class FichaPatchTest extends FichaTestBase {
         pericias..ganho                    | 5
         alcateia.lider                     | true
         alcateia                           | 1
-        abates.lobisomens                  | 1
+        abates.fadas                       | 1
         overrides.FOR                      | 1
         regenOverrides.SAN                 | 1
         regenOverrides                     | 1
@@ -274,7 +274,7 @@ class FichaPatchTest extends FichaTestBase {
                   {"campo": "alcateia.papel", "valor": "alfa-secundario"},
                   {"campo": "alcateia.linhagem", "valor": "verdadeira"},
                   {"campo": "abates.vampiros", "valor": 3},
-                  {"campo": "abates.outros", "valor": 9999},
+                  {"campo": "abates.outros", "valor": 999},
                   {"campo": "overrides.PV", "valor": 15},
                   {"campo": "overrides.Corpo", "valor": 2},
                   {"campo": "overrides.Conhecimento", "valor": 0},
@@ -289,7 +289,7 @@ class FichaPatchTest extends FichaTestBase {
             .andExpect(jsonPath("$.estado.alcateia.papel").value("alfa-secundario"))
             .andExpect(jsonPath("$.estado.alcateia.linhagem").value("verdadeira"))
             .andExpect(jsonPath("$.estado.abates.vampiros").value(3))
-            .andExpect(jsonPath("$.estado.abates.outros").value(9999))
+            .andExpect(jsonPath("$.estado.abates.outros").value(999))
             .andExpect(jsonPath("$.estado.overrides.PV").value(15))
             .andExpect(jsonPath("$.estado.overrides.Corpo").value(2))
             .andExpect(jsonPath("$.estado.overrides.Conhecimento").value(0))

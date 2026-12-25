@@ -26,7 +26,7 @@ class FichaLimitesTest extends FichaTestBase {
                 FichaEstado.ATRIBUTOS.stream().map(c -> Arguments.of("atributos." + c, FichaLimites.VALOR_MAXIMO)),
                 FichaEstado.ATUAIS.stream().map(c -> Arguments.of("atuais." + c, FichaLimites.VALOR_MAXIMO)),
                 FichaEstado.CONTADORES.stream().map(c -> Arguments.of("contadores." + c, FichaLimites.maximoDoContador(c))),
-                FichaEstado.ABATES.stream().map(c -> Arguments.of("abates." + c, FichaLimites.VALOR_MAXIMO)),
+                FichaEstado.ABATES.stream().map(c -> Arguments.of("abates." + c, FichaLimites.ABATES_MAXIMO)),
                 FichaEstado.OVERRIDES.stream().map(c -> Arguments.of("overrides." + c, FichaLimites.VALOR_MAXIMO)),
                 FichaEstado.REGEN_OVERRIDES.stream()
                     .map(c -> Arguments.of("regenOverrides." + c, FichaLimites.REGEN_OVERRIDE_MAXIMO)),

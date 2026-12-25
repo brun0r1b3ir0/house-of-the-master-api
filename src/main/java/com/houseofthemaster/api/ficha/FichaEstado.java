@@ -28,7 +28,7 @@ public class FichaEstado {
     public static final List<String> ATUAIS = List.of("PV", "PE", "PM", "SAN", "SRT");
     public static final List<String> CONTADORES = List.of("exaustao", "fome", "sede", "debilitantes", "frio", "sangria");
     public static final List<String> FLAGS = List.of("verbena", "colapsoMagico");
-    public static final List<String> ABATES = List.of("vampiros", "outros");
+    public static final List<String> ABATES = List.of("vampiros", "bruxos", "lobisomens", "outros");
     /** Exceções digitadas sobre valores calculados; chave ausente = sem exceção. */
     public static final List<String> OVERRIDES = List.of("PV", "PE", "PM", "MOV", "Corpo", "Conhecimento");
     public static final List<String> REGEN_OVERRIDES = List.of("PV", "PE", "PM");
@@ -51,7 +51,13 @@ public class FichaEstado {
 
     private Alcateia alcateia;
 
-    /** vampiros, outros. */
+    /** Papel do personagem Caçador; null = sem papel. Não é o participacao.Papel (permissão). */
+    private PapelCacador papelCacador;
+
+    /** A Marca do Caçador. Guardada em qualquer raça: não se perde ao trocar de raça. */
+    private Marca marca;
+
+    /** vampiros, bruxos, lobisomens, outros. */
     private Map<String, Integer> abates;
 
     private Map<String, Object> overrides;
@@ -109,5 +115,16 @@ public class FichaEstado {
         private int membros;
         private String papel;
         private String linhagem;
+    }
+
+    @Getter
+    @Setter
+    @EqualsAndHashCode
+    @ToString
+    public static class Marca {
+        private int nivel;
+        /** Na ordem enviada, com repetidas. Sempre trocada por uma lista nova, nunca modificada. */
+        private List<String> runas;
+        private int regeneracao;
     }
 }

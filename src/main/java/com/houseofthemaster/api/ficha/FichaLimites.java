@@ -10,7 +10,7 @@ import java.util.List;
  */
 public final class FichaLimites {
 
-    /** Teto de todo inteiro da ficha: atributos, atuais, contadores, ganho de perícia, condições etc. */
+    /** Teto dos inteiros da ficha sem teto próprio: atributos, atuais, contadores, ganho de perícia, condições etc. */
     public static final int VALOR_MAXIMO = 9999;
 
     /** Sangria tem teto próprio do sistema. */
@@ -30,6 +30,21 @@ public final class FichaLimites {
 
     /** regenOverrides.<PV|PE|PM>. */
     public static final int REGEN_OVERRIDE_MAXIMO = 99;
+
+    /** abates.<vampiros|bruxos|lobisomens|outros>. */
+    public static final int ABATES_MAXIMO = 999;
+
+    /** marca.nivel. */
+    public static final int MARCA_NIVEL_MAXIMO = 1;
+
+    /** marca.regeneracao. */
+    public static final int REGENERACAO_MAXIMA = 10;
+
+    /** Caracteres de cada runa em marca.runas, sem os espaços das pontas. */
+    public static final int RUNA_MAXIMA = 40;
+
+    /** Itens em marca.runas (só um teto técnico). */
+    public static final int RUNAS_MAXIMAS = 50;
 
     /** Valores aceitos em alcateia.papel. */
     public static final List<String> PAPEIS_ALCATEIA = List.of("membro", "alfa", "alfa-secundario");

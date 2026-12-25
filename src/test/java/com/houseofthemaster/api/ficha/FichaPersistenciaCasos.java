@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -197,6 +198,31 @@ public abstract class FichaPersistenciaCasos {
         assertThat(em.find(FichaEvento.class, texto.getId()).getNovo()).isEqualTo("ALERTA_VERMELHO");
         assertThat(em.find(FichaEvento.class, booleano.getId()).getNovo()).isEqualTo(true);
         assertThat(em.find(FichaEvento.class, nulo.getId()).getAnterior()).isNull();
+    }
+
+    @Test
+    void camposDoCacadorEEventoComListaVaoEVoltamIguais() {
+        FichaEstado estado = estadoCompleto();
+        estado.setPapelCacador(PapelCacador.RASTREADOR);
+        FichaEstado.Marca marca = new FichaEstado.Marca();
+        marca.setNivel(1);
+        marca.setRunas(List.of("Ehwaz invertida", "Algiz", "Algiz"));
+        marca.setRegeneracao(10);
+        estado.setMarca(marca);
+        Ficha ficha = novaFicha(estado);
+        em.persist(ficha);
+        FichaEvento lista = evento(ficha, "marca.runas", List.of(), List.of("Ehwaz invertida", "Algiz", "Algiz"));
+        em.flush();
+        em.clear();
+
+        FichaEstado lido = em.find(Ficha.class, ficha.getId()).getEstado();
+        assertThat(lido.getPapelCacador()).isEqualTo(PapelCacador.RASTREADOR);
+        assertThat(lido.getMarca()).isEqualTo(marca);
+
+        FichaEvento eventoLido = em.find(FichaEvento.class, lista.getId());
+        assertThat(eventoLido.getAnterior()).isEqualTo(List.of());
+        assertThat(eventoLido.getNovo()).isEqualTo(List.of("Ehwaz invertida", "Algiz", "Algiz"));
+        assertThat(em.unwrap(Session.class).isDirty()).isFalse();
     }
 
     // ---------- Auxiliares ----------

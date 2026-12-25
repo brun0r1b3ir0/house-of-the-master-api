@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -433,6 +434,122 @@ class FichaEventoTest extends FichaTestBase {
             .andExpect(jsonPath("$[2].campo").value("alcateia.papel"))
             .andExpect(jsonPath("$[2].anterior").value("membro"))
             .andExpect(jsonPath("$[2].novo").value("alfa"));
+    }
+
+    // ---------- Caçador: papel, runas e originais null ----------
+
+    @Test
+    void deixarDeSerCacadorLimpaOPapelERegistraNoHistorico() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        patchOps(mesa.jogador1(), mesa, ficha, """
+            {"campo": "raca", "valor": "CACADOR"}, {"campo": "papelCacador", "valor": "RASTREADOR"},
+            {"campo": "marca.nivel", "valor": 1}, {"campo": "marca.runas", "valor": ["Algiz"]},
+            {"campo": "marca.regeneracao", "valor": 4}, {"campo": "abates.bruxos", "valor": 2}
+            """).andExpect(status().isOk());
+        // além da janela de junção: senão o papel voltaria ao original (null) e o evento seria apagado
+        relogio.avancar(Duration.ofSeconds(60));
+
+        patch(mesa.jogador1(), mesa, ficha, "raca", "\"HUMANO\"").andExpect(status().isOk());
+
+        getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
+            .andExpect(jsonPath("$.raca").value("HUMANO"))
+            .andExpect(jsonPath("$.estado.papelCacador").doesNotExist())
+            .andExpect(jsonPath("$.estado.marca.nivel").value(1))
+            .andExpect(jsonPath("$.estado.marca.runas", contains("Algiz")))
+            .andExpect(jsonPath("$.estado.marca.regeneracao").value(4))
+            .andExpect(jsonPath("$.estado.abates.bruxos").value(2));
+        // 6 eventos do primeiro PATCH + 2 da troca (os mais recentes)
+        eventos(mesa.jogador1(), mesa, ficha, "")
+            .andExpect(jsonPath("$", hasSize(8)))
+            .andExpect(jsonPath("$[0].campo").value("papelCacador"))
+            .andExpect(jsonPath("$[0].anterior").value("RASTREADOR"))
+            .andExpect(jsonPath("$[0].novo").doesNotExist())
+            .andExpect(jsonPath("$[0].em").value("2026-10-16T12:01:00Z"))
+            .andExpect(jsonPath("$[1].campo").value("raca"))
+            .andExpect(jsonPath("$[1].anterior").value("CACADOR"))
+            .andExpect(jsonPath("$[1].novo").value("HUMANO"))
+            .andExpect(jsonPath("$[2].em").value("2026-10-16T12:00:00Z"));
+    }
+
+    @Test
+    void cacadorSemPapelQueTrocaDeRacaNaoGeraEventoDePapel() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        patch(mesa.jogador1(), mesa, ficha, "raca", "\"CACADOR\"").andExpect(status().isOk());
+        relogio.avancar(Duration.ofSeconds(60));
+
+        patch(mesa.jogador1(), mesa, ficha, "raca", "\"HUMANO\"").andExpect(status().isOk());
+
+        eventos(mesa.jogador1(), mesa, ficha, "")
+            .andExpect(jsonPath("$", hasSize(2)))
+            .andExpect(jsonPath("$[0].campo").value("raca"))
+            .andExpect(jsonPath("$[1].campo").value("raca"));
+    }
+
+    @Test
+    void papelQueVoltaANullNoMesmoPatchGeraSoOEventoDeRaca() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        patch(mesa.jogador1(), mesa, ficha, "raca", "\"CACADOR\"").andExpect(status().isOk());
+        relogio.avancar(Duration.ofSeconds(60));
+
+        patchOps(mesa.jogador1(), mesa, ficha, """
+            {"campo": "papelCacador", "valor": "RASTREADOR"}, {"campo": "raca", "valor": "HUMANO"}
+            """)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.estado.papelCacador").doesNotExist());
+
+        eventos(mesa.jogador1(), mesa, ficha, "")
+            .andExpect(jsonPath("$", hasSize(2)))
+            .andExpect(jsonPath("$[0].campo").value("raca"))
+            .andExpect(jsonPath("$[0].anterior").value("CACADOR"))
+            .andExpect(jsonPath("$[0].novo").value("HUMANO"))
+            .andExpect(jsonPath("$[1].campo").value("raca"));
+    }
+
+    @Test
+    void campoQueComecaNullERepeteNoMesmoPatchMantemOAnteriorNull() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        patch(mesa.jogador1(), mesa, ficha, "ocupacao", "null").andExpect(status().isOk());
+        relogio.avancar(Duration.ofSeconds(60));
+
+        patchOps(mesa.jogador1(), mesa, ficha, """
+            {"campo": "ocupacao", "valor": "A"}, {"campo": "ocupacao", "valor": "B"}
+            """).andExpect(status().isOk());
+
+        eventos(mesa.jogador1(), mesa, ficha, "")
+            .andExpect(jsonPath("$", hasSize(2)))
+            .andExpect(jsonPath("$[0].campo").value("ocupacao"))
+            .andExpect(jsonPath("$[0].anterior").doesNotExist())
+            .andExpect(jsonPath("$[0].novo").value("B"));
+    }
+
+    @Test
+    void runasGeramUmEventoComAsListasAnteriorENova() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        patch(mesa.jogador1(), mesa, ficha, "marca.runas", "[\"Algiz\"]").andExpect(status().isOk());
+        relogio.avancar(Duration.ofSeconds(60));
+
+        patch(mesa.jogador1(), mesa, ficha, "marca.runas", "[\"Algiz\", \"Ehwaz\"]").andExpect(status().isOk());
+
+        eventos(mesa.jogador1(), mesa, ficha, "")
+            .andExpect(jsonPath("$", hasSize(2)))
+            .andExpect(jsonPath("$[0].campo").value("marca.runas"))
+            .andExpect(jsonPath("$[0].anterior", contains("Algiz")))
+            .andExpect(jsonPath("$[0].novo", contains("Algiz", "Ehwaz")))
+            .andExpect(jsonPath("$[1].anterior", hasSize(0)))
+            .andExpect(jsonPath("$[1].novo", contains("Algiz")));
+
+        // mesma lista (depois de tirar os espaços das pontas): nenhum evento e atualizadaEm não avança
+        relogio.avancar(Duration.ofSeconds(60));
+        patch(mesa.jogador1(), mesa, ficha, "marca.runas", "[\" Algiz\", \"Ehwaz \"]").andExpect(status().isOk());
+
+        eventos(mesa.jogador1(), mesa, ficha, "").andExpect(jsonPath("$", hasSize(2)));
+        getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
+            .andExpect(jsonPath("$.atualizadaEm").value("2026-10-16T12:01:00Z"));
     }
 
     // ---------- Atomicidade ----------
