@@ -193,6 +193,60 @@ class MigrationsDadosPostgresTest {
         }
     }
 
+    // ---------- V6: habilidades e falhas ----------
+
+    @Test
+    void v6CriaSoAListaQueFaltaEEIdempotente() throws Exception {
+        String schema = "teste_v6";
+        String habilidades = """
+            "habilidades": [{"id": "3f0c1c1e-8a55-4d0e-9d0b-0d6a5b7f1a22", "nome": "Tiro Certeiro", "grau": "GRAU_2",
+              "passiva": false, "base": {"tipo": "PERICIA", "nome": "Furtividade"}, "descricao": ""}]""";
+        String falhas = """
+            "falhas": [{"id": "91ab7c3e-0f5d-4b7a-8f43-6c1f0f2f9b10", "nome": "Medo", "grau": "GRAU_3",
+              "descricao": ""}]""";
+        String completo = "{\"atuais\": {\"PV\": 11}, " + habilidades + ", " + falhas + "}";
+        flyway(schema, "5").migrate();
+        UUID antiga = UUID.randomUUID();
+        UUID soHabilidades = UUID.randomUUID();
+        UUID soFalhas = UUID.randomUUID();
+        UUID nulas = UUID.randomUUID();
+        UUID completa = UUID.randomUUID();
+        try (Connection conexao = conectar(schema)) {
+            Dono dono = inserirDono(conexao);
+            inserirFicha(conexao, antiga, dono, "HUMANO", estado(50));
+            inserirFicha(conexao, soHabilidades, dono, "BRUXO", "{" + habilidades + "}");
+            inserirFicha(conexao, soFalhas, dono, "CACADOR", "{" + falhas + "}");
+            inserirFicha(conexao, nulas, dono, "HUMANO", "{\"habilidades\": null, \"falhas\": null}");
+            inserirFicha(conexao, completa, dono, "VAMPIRO", completo);
+        }
+
+        assertThat(flyway(schema, "6").migrate().migrationsExecuted).isEqualTo(1);
+
+        try (Connection conexao = conectar(schema)) {
+            String vazias = "{\"habilidades\": [], \"falhas\": []}";
+            // Antiga: ganha as duas listas; o resto do estado não muda.
+            assertThat(valor(conexao, antiga, "estado = cast(? as jsonb) || cast(? as jsonb)", estado(50), vazias))
+                .isEqualTo("true");
+            // Com uma só: mantém a que tinha e ganha a outra vazia.
+            assertThat(valor(conexao, soHabilidades, "estado = cast(? as jsonb)",
+                "{" + habilidades + ", \"falhas\": []}")).isEqualTo("true");
+            assertThat(valor(conexao, soFalhas, "estado = cast(? as jsonb)",
+                "{\"habilidades\": [], " + falhas + "}")).isEqualTo("true");
+            // null gravado também vira lista.
+            assertThat(valor(conexao, nulas, "estado = cast(? as jsonb)", vazias)).isEqualTo("true");
+            // Completa: idêntica à inserida.
+            assertThat(valor(conexao, completa, "estado = cast(? as jsonb)", completo)).isEqualTo("true");
+
+            for (UUID ficha : new UUID[] {antiga, soHabilidades, soFalhas, nulas, completa}) {
+                assertThat(valor(conexao, ficha, "atualizada_em = cast(? as timestamptz)", CRIADA_EM.toString()))
+                    .isEqualTo("true");
+            }
+
+            // Rodar o mesmo SQL de novo não muda nenhuma linha.
+            assertThat(executarScript(conexao, "db/migration/V6__habilidades_e_falhas.sql")).isZero();
+        }
+    }
+
     // ---------- Auxiliares ----------
 
     private record Dono(UUID usuario, UUID campanha) {

@@ -66,6 +66,19 @@ Só dados que alguém digitou. **Nada calculado é salvo** (efetivo, ½, ⅕, PV
   "overrides":   {},
   "regenOverrides": {},
   "condicoes":   { "chave-da-condicao-nova": 0 },
+  "habilidades": [
+    {
+      "id": "3f0c1c1e-8a55-4d0e-9d0b-0d6a5b7f1a22",
+      "nome": "Tiro Certeiro",
+      "grau": "GRAU_2",
+      "passiva": false,
+      "base": { "tipo": "PERICIA", "nome": "Furtividade" },
+      "descricao": "Privilegiado no primeiro disparo."
+    }
+  ],
+  "falhas": [
+    { "id": "91ab7c3e-0f5d-4b7a-8f43-6c1f0f2f9b10", "nome": "Medo de altura", "grau": "GRAU_3", "descricao": "" }
+  ],
   "criacao":     { "concluida": false }
 }
 ```
@@ -75,6 +88,8 @@ Só dados que alguém digitou. **Nada calculado é salvo** (efetivo, ½, ⅕, PV
 `papelCacador` é o papel do personagem Caçador (`MESTRE`, `RASTREADOR`, `COMBATENTE` ou `null`). Não é o papel do usuário na campanha (`MESTRE` / `JOGADOR`), que controla permissão: não dá nem tira acesso de ninguém.
 
 `marca` (A Marca do Caçador) e `abates` são só guardados: o servidor não sobe o nível da Marca, não calcula bônus nem EH e não conta turnos. Quem coordena `marca.nivel` e `abates` é a tela.
+
+`habilidades` e `falhas` valem em qualquer raça e começam vazias (`[]`). São só guardadas: EH, custo em PE, valor mínimo da base, Classes e as regras de Aprimorar e Degradar ficam na tela, e a exclusividade do Grau Único é controlada pelo Mestre. O `id` é criado pelo cliente. Ao renomear perícias do catálogo, a migration precisa atualizar também `habilidades[].base.nome`.
 
 `criacao` (criação de personagem):
 - PJ nova: `{ "concluida": false }` (o front mostra "Criação não concluída"). NPCs e fichas antigas: ausente/`null`.
@@ -230,8 +245,30 @@ PATCH recebe uma lista de operações, cada uma com **campo da lista permitida**
 | `marca.runas` | lista inteira de textos (substitui a anterior), qualquer raça; `[]` esvazia. Até 50 itens; cada texto de 1 a 40 caracteres, sem contar os espaços das pontas, que são retirados. Mantém a ordem e aceita repetidas |
 | `marca.regeneracao` | inteiro 0–10, qualquer raça |
 | `abates.<vampiros\|bruxos\|lobisomens\|outros>` | inteiro 0–999, qualquer raça (valor antigo acima de 999 continua gravado) |
+| `habilidades.<id>` | item inteiro (ver abaixo), qualquer raça, ou `null` para **remover**. Até 50 itens |
+| `falhas.<id>` | item inteiro (ver abaixo), qualquer raça, ou `null` para **remover**. Até 50 itens |
 | `overrides.<PV\|PE\|PM\|MOV\|Corpo\|Conhecimento>` | inteiro 0–9999, ou `null` para **remover** a exceção (a chave sai do mapa) |
 | `regenOverrides.<PV\|PE\|PM>` | inteiro 0–99, ou `null` para **remover** a exceção |
+
+**Item de `habilidades` e `falhas`:**
+
+| Campo | Onde | Valor aceito |
+|---|---|---|
+| `id` | as duas | opcional; se vier, tem de ser igual ao do caminho (`null` é 400) |
+| `nome` | as duas | obrigatório, texto de 1 a 80 caracteres |
+| `grau` | as duas | obrigatório: `GRAU_3`, `GRAU_2`, `GRAU_1`, `ESPECIAL`; `UNICO` só em Habilidades |
+| `descricao` | as duas | opcional, texto de até 2000 caracteres; ausente ou `null` grava `""` |
+| `passiva` | só Habilidades | obrigatório, `true` / `false` |
+| `base` | só Habilidades | obrigatório, `{ "tipo", "nome" }`: `PERICIA` com o nome exato de uma perícia da ficha (sem restrição de raça, nem no Olfato), ou `ATRIBUTO` com um dos 8 atributos |
+
+- O `<id>` do caminho é um UUID 8-4-4-4-12, só minúsculas. As duas listas são independentes: o mesmo id pode existir nas duas.
+- Id novo vai para o fim da lista; id existente troca o item inteiro na mesma posição. Remover um id que não existe não é erro e não muda nada.
+- `nome` e `descricao`: os espaços das pontas são retirados e não contam no limite; quebras de linha no meio são mantidas; o caractere nulo (`\u0000`) é 400.
+- O teto de 50 itens segue a ordem das ops: com a lista cheia, remover e depois adicionar passa; adicionar antes de remover dá 400. Editar não conta como adicionar.
+- Trocar de raça não altera `habilidades` nem `falhas`: a tela manda a op de `raca` e as remoções no mesmo PATCH.
+- Log: um evento por item (`habilidades.<id>`), com `anterior` e `novo` iguais ao item inteiro, ou `null` quando ele não existia ou foi removido.
+
+**Regras gerais:**
 
 - Qualquer outro campo → 400, inclusive `pericias.X.valorInicial` e `pericias.X.ganhoTreino`.
 - Até 100 ops por PATCH; caminho do campo até 200 caracteres.
@@ -264,7 +301,7 @@ Respostas: 200 com a ficha completa (mesmo formato do GET). Erros em texto simpl
 Regras (o servidor recalcula tudo com os atributos recebidos):
 - 8 atributos, cada um 15–90, soma exatamente 460 (ficha antiga ainda sem raça conclui e fica gravada como HUMANO).
 - **Vampiro:** FOR e DES ficam fora da distribuição e são gravadas em 120. Os outros 6 (CON, TAM, APA, INT, POD, EDU) vão de 15 a 90 e somam exatamente 345 (= 460 − 2 × 57,5). FOR e DES são opcionais no corpo; se vierem, têm de ser 120 (senão 400).
-- `principal` ∈ {FOR, DES, APA, EDU, INT}; `secundario` ∈ {EDU, INT}; iguais (EDU+EDU, INT+INT) valem 4× o atributo.
+- `principal` ∈ {FOR, DES, APA, EDU, INT}; `secundario` só EDU; iguais (EDU+EDU) valem 4× o atributo.
 - `profissao.pericias`: 7 nomes distintos do catálogo, ao menos 1 INTERPESSOAL.
 - Primórdios nunca recebe pontos na criação (nem entre as 7, nem em `ganhos`); Olfato só para LOBISOMEM.
 - `ganhos.profissao` só nas 7; `ganhos.interesse` em qualquer perícia permitida à raça; pontos inteiros de 1 a 80.

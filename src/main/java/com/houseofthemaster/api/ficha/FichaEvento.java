@@ -33,7 +33,10 @@ public class FichaEvento {
     @Column(nullable = false)
     private String campo;
 
-    /** Valor escalar em JSON (número, texto, booleano ou null). */
+    /**
+     * Valor em JSON: número, texto, booleano, null, lista (ex.: marca.runas) ou objeto
+     * (ex.: habilidades.<id>, que é o item inteiro).
+     */
     @JdbcTypeCode(SqlTypes.JSON)
     private Object anterior;
 

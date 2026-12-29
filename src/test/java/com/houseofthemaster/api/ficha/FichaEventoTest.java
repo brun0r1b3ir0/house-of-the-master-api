@@ -22,10 +22,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -550,6 +553,117 @@ class FichaEventoTest extends FichaTestBase {
         eventos(mesa.jogador1(), mesa, ficha, "").andExpect(jsonPath("$", hasSize(2)));
         getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
             .andExpect(jsonPath("$.atualizadaEm").value("2026-10-16T12:01:00Z"));
+    }
+
+    // ---------- Habilidades e Falhas ----------
+
+    private static final String ID_ITEM = "3f0c1c1e-8a55-4d0e-9d0b-0d6a5b7f1a22";
+    private static final String HABILIDADE = """
+        {"nome": "Tiro Certeiro", "grau": "GRAU_2", "passiva": false,
+         "base": {"tipo": "PERICIA", "nome": "Furtividade"}, "descricao": "Primeiro disparo."}
+        """;
+    private static final String HABILIDADE_EDITADA = """
+        {"nome": "Tiro Perfeito", "grau": "GRAU_1", "passiva": true, "base": {"tipo": "ATRIBUTO", "nome": "DES"}}
+        """;
+    private static final String FALHA = "{\"nome\": \"Medo\", \"grau\": \"GRAU_3\"}";
+    private static final String FALHA_EDITADA = "{\"nome\": \"Pavor\", \"grau\": \"GRAU_2\"}";
+
+    @Test
+    void adicionarEditarERemoverHabilidadeGeramEventosComOItemInteiro() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        String campo = "habilidades." + ID_ITEM;
+        patch(mesa.jogador1(), mesa, ficha, campo, HABILIDADE).andExpect(status().isOk());
+        relogio.avancar(Duration.ofSeconds(60));
+        patch(mesa.jogador1(), mesa, ficha, campo, HABILIDADE_EDITADA).andExpect(status().isOk());
+        relogio.avancar(Duration.ofSeconds(60));
+        patch(mesa.jogador1(), mesa, ficha, campo, "null").andExpect(status().isOk());
+
+        Map<String, Object> original = Map.of("id", ID_ITEM, "nome", "Tiro Certeiro", "grau", "GRAU_2",
+            "passiva", false, "base", Map.of("tipo", "PERICIA", "nome", "Furtividade"),
+            "descricao", "Primeiro disparo.");
+        Map<String, Object> editado = Map.of("id", ID_ITEM, "nome", "Tiro Perfeito", "grau", "GRAU_1",
+            "passiva", true, "base", Map.of("tipo", "ATRIBUTO", "nome", "DES"), "descricao", "");
+        eventos(mesa.jogador1(), mesa, ficha, "")
+            .andExpect(jsonPath("$", hasSize(3)))
+            .andExpect(jsonPath("$[*].campo", contains(campo, campo, campo)))
+            .andExpect(jsonPath("$[0].anterior").value(equalTo(editado)))
+            .andExpect(jsonPath("$[0].novo").value(nullValue()))
+            .andExpect(jsonPath("$[1].anterior").value(equalTo(original)))
+            .andExpect(jsonPath("$[1].novo").value(equalTo(editado)))
+            .andExpect(jsonPath("$[2].anterior").value(nullValue()))
+            .andExpect(jsonPath("$[2].novo").value(equalTo(original)));
+    }
+
+    @Test
+    void falhaGeraEventoComOItemInteiro() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+
+        patch(mesa.jogador1(), mesa, ficha, "falhas." + ID_ITEM, FALHA).andExpect(status().isOk());
+
+        eventos(mesa.jogador1(), mesa, ficha, "")
+            .andExpect(jsonPath("$", hasSize(1)))
+            .andExpect(jsonPath("$[0].campo").value("falhas." + ID_ITEM))
+            .andExpect(jsonPath("$[0].anterior").value(nullValue()))
+            .andExpect(jsonPath("$[0].novo").value(equalTo(
+                Map.of("id", ID_ITEM, "nome", "Medo", "grau", "GRAU_3", "descricao", ""))));
+    }
+
+    @Test
+    void criarERemoverOMesmoItemDentroDaJanelaNaoDeixaEvento() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        patchOps(mesa.jogador1(), mesa, ficha, itens(HABILIDADE, FALHA)).andExpect(status().isOk());
+        eventos(mesa.jogador1(), mesa, ficha, "").andExpect(jsonPath("$", hasSize(2)));
+
+        relogio.avancar(Duration.ofSeconds(10));
+        patchOps(mesa.jogador1(), mesa, ficha, itens("null", "null")).andExpect(status().isOk());
+
+        eventos(mesa.jogador1(), mesa, ficha, "").andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void editarEDesfazerOItemDentroDaJanelaNaoDeixaEvento() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        patchOps(mesa.jogador1(), mesa, ficha, itens(HABILIDADE, FALHA)).andExpect(status().isOk());
+        relogio.avancar(Duration.ofSeconds(60));
+
+        patchOps(mesa.jogador1(), mesa, ficha, itens(HABILIDADE_EDITADA, FALHA_EDITADA)).andExpect(status().isOk());
+        eventos(mesa.jogador1(), mesa, ficha, "").andExpect(jsonPath("$", hasSize(4)));
+        relogio.avancar(Duration.ofSeconds(10));
+        patchOps(mesa.jogador1(), mesa, ficha, itens(HABILIDADE, FALHA)).andExpect(status().isOk());
+
+        // sobram só os dois eventos de criação
+        eventos(mesa.jogador1(), mesa, ficha, "")
+            .andExpect(jsonPath("$", hasSize(2)))
+            .andExpect(jsonPath("$[*].em", contains("2026-10-16T12:00:00Z", "2026-10-16T12:00:00Z")));
+    }
+
+    @Test
+    void itemIdenticoOuRemocaoDeInexistenteNaoGeraEventoNemAvancaAtualizadaEm() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        patchOps(mesa.jogador1(), mesa, ficha, itens(HABILIDADE, FALHA)).andExpect(status().isOk());
+        relogio.avancar(Duration.ofSeconds(60));
+
+        patchOps(mesa.jogador1(), mesa, ficha, itens(HABILIDADE, FALHA)).andExpect(status().isOk());
+        // remover e readicionar idêntico, no mesmo PATCH, também não tem saldo
+        patchOps(mesa.jogador1(), mesa, ficha, itens("null", "null") + "," + itens(HABILIDADE, FALHA))
+            .andExpect(status().isOk());
+        patch(mesa.jogador1(), mesa, ficha, "habilidades.91ab7c3e-0f5d-4b7a-8f43-6c1f0f2f9b10", "null")
+            .andExpect(status().isOk());
+
+        eventos(mesa.jogador1(), mesa, ficha, "").andExpect(jsonPath("$", hasSize(2)));
+        getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
+            .andExpect(jsonPath("$.atualizadaEm").value("2026-10-16T12:00:00Z"));
+    }
+
+    private static String itens(String habilidade, String falha) {
+        return """
+            {"campo": "habilidades.%1$s", "valor": %2$s}, {"campo": "falhas.%1$s", "valor": %3$s}
+            """.formatted(ID_ITEM, habilidade, falha);
     }
 
     // ---------- Atomicidade ----------

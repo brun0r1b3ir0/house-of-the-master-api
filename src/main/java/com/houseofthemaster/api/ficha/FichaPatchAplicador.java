@@ -5,12 +5,15 @@ import tools.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
@@ -22,17 +25,33 @@ import java.util.regex.Pattern;
  *
  * Fora da lista (400): valorInicial, ganhoTreino e qualquer campo não listado em MODELO-FICHA.md.
  * Em overrides e regenOverrides, valor null REMOVE a exceção (apaga a chave).
+ * Em habilidades.<id> e falhas.<id>, valor objeto adiciona ou substitui o item inteiro, e null o remove.
  */
 @Component
 public class FichaPatchAplicador {
 
     static final Pattern CHAVE_CONDICAO = Pattern.compile("^[a-z0-9]+(-[a-z0-9]+)*$");
 
+    /** Id de Habilidade ou Falha: UUID 8-4-4-4-12, só minúsculas. */
+    static final Pattern ID_ITEM = Pattern.compile("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$");
+
+    private static final List<String> CAMPOS_HABILIDADE = List.of("id", "nome", "grau", "passiva", "base", "descricao");
+    private static final List<String> CAMPOS_FALHA = List.of("id", "nome", "grau", "descricao");
+    private static final List<String> CAMPOS_BASE = List.of("tipo", "nome");
+    private static final List<String> GRAUS_HABILIDADE =
+        Arrays.stream(GrauHabilidade.values()).map(Enum::name).toList();
+    private static final List<String> GRAUS_FALHA =
+        GRAUS_HABILIDADE.stream().filter(grau -> !GrauHabilidade.UNICO.name().equals(grau)).toList();
+
     private static final String PAPEL_CACADOR = "papelCacador";
     private static final String PREFIXO_PERICIAS = "pericias.";
     private static final String SUFIXO_GANHO = ".ganho";
 
-    /** Onde uma op lê e escreve na ficha. Valores no formato do log: Integer, String, Boolean, List<String> ou null. */
+    /**
+     * Onde uma op lê e escreve na ficha. Valores no formato do log: Integer, String, Boolean, List<String>,
+     * Map (item de habilidades ou falhas) ou null. Nunca uma classe do estado: a junção do log compara o
+     * valor em memória com o lido do banco, que volta como JSON simples.
+     */
     interface Alvo {
         Object ler(Ficha ficha);
 
@@ -59,15 +78,21 @@ public class FichaPatchAplicador {
      * papelCacador só aceita um papel com a raça corrente CACADOR (null ou vazio passa em qualquer raça).
      * Trocar CACADOR por outra raça acrescenta, logo após a op de raça, papelCacador = null; marca e
      * abates não mudam.
+     * habilidades.<id> e falhas.<id>: o teto de itens também segue a ordem das ops, com os ids "correntes"
+     * de cada lista (remover e depois adicionar passa com a lista cheia; o contrário é 400). Só formato: EH,
+     * PE, valor mínimo da base e exclusividade do grau UNICO não são conferidos. Trocar de raça não altera
+     * nenhuma das duas listas.
      */
     public List<Alteracao> validar(Ficha ficha, List<OpPatch> ops) {
         List<Alteracao> alteracoes = new ArrayList<>();
         Raca racaCorrente = ficha.getRaca();
+        Set<String> idsHabilidades = idsAtuais(ficha, LISTA_HABILIDADES);
+        Set<String> idsFalhas = idsAtuais(ficha, LISTA_FALHAS);
         for (int i = 0; i < ops.size(); i++) {
             OpPatch op = ops.get(i);
             Alteracao alteracao;
             try {
-                alteracao = validar(ficha, op, racaCorrente);
+                alteracao = validar(ficha, op, racaCorrente, idsHabilidades, idsFalhas);
             } catch (IllegalArgumentException e) {
                 throw new IllegalArgumentException("ops[" + i + "] (" + op.getCampo() + "): " + e.getMessage());
             }
@@ -119,7 +144,8 @@ public class FichaPatchAplicador {
             .orElse(List.of());
     }
 
-    private Alteracao validar(Ficha ficha, OpPatch op, Raca racaCorrente) {
+    private Alteracao validar(Ficha ficha, OpPatch op, Raca racaCorrente,
+                              Set<String> idsHabilidades, Set<String> idsFalhas) {
         String campo = op.getCampo();
         JsonNode valor = op.getValor();
         if (valor == null) {
@@ -189,6 +215,10 @@ public class FichaPatchAplicador {
             case "alcateia" -> validarAlcateia(campo, chave, valor);
             case "marca" -> validarMarca(campo, chave, valor);
             case "pericias" -> validarPericia(ficha, campo, valor, racaCorrente);
+            case "habilidades" -> validarItem(campo, chave, valor, LISTA_HABILIDADES, idsHabilidades,
+                () -> habilidade(ficha, chave, valor));
+            case "falhas" -> validarItem(campo, chave, valor, LISTA_FALHAS, idsFalhas,
+                () -> falha(chave, valor));
             default -> throw naoPermitido();
         };
     }
@@ -258,6 +288,29 @@ public class FichaPatchAplicador {
         return new Alteracao(campo,
             alvo(f -> pericia.getGanho(), (f, v) -> pericia.setGanho((Integer) v)),
             inteiro(valor, FichaLimites.VALOR_MAXIMO));
+    }
+
+    /**
+     * Item de habilidades ou falhas: null remove (sem erro se não existir); objeto adiciona ou substitui.
+     * idsCorrentes são os ids da lista depois das ops anteriores do mesmo PATCH, e é atualizado aqui.
+     */
+    private static Alteracao validarItem(String campo, String id, JsonNode valor, ListaDeItens<?> lista,
+                                         Set<String> idsCorrentes, Supplier<Map<String, Object>> lerItem) {
+        if (!ID_ITEM.matcher(id).matches()) {
+            throw new IllegalArgumentException(
+                "use " + lista.nome() + ".<id>, com o id em formato UUID e só letras minúsculas.");
+        }
+        if (valor.isNull()) {
+            idsCorrentes.remove(id);
+            return new Alteracao(campo, alvoItem(lista, id), null);
+        }
+        Map<String, Object> item = lerItem.get();
+        if (!idsCorrentes.contains(id) && idsCorrentes.size() >= FichaLimites.HABILIDADES_MAXIMAS) {
+            throw new IllegalArgumentException(
+                lista.nome() + " deve ter no máximo " + FichaLimites.HABILIDADES_MAXIMAS + " itens.");
+        }
+        idsCorrentes.add(id);
+        return new Alteracao(campo, alvoItem(lista, id), item);
     }
 
     // ---------- Fase 2: aplicar ----------
@@ -360,6 +413,118 @@ public class FichaPatchAplicador {
             runas.add(runa);
         }
         return List.copyOf(runas);
+    }
+
+    private static Map<String, Object> habilidade(Ficha ficha, String id, JsonNode valor) {
+        conferirItem(id, valor, CAMPOS_HABILIDADE);
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", id);
+        item.put("nome", campoDoItem("nome", () -> nomeDeItem(valor.get("nome"))));
+        item.put("grau", campoDoItem("grau", () -> opcao(obrigatorio(valor.get("grau")), GRAUS_HABILIDADE)));
+        item.put("passiva", campoDoItem("passiva", () -> booleano(obrigatorio(valor.get("passiva")))));
+        item.put("base", campoDoItem("base", () -> base(ficha, obrigatorio(valor.get("base")))));
+        item.put("descricao", campoDoItem("descricao", () -> descricaoDeItem(valor.get("descricao"))));
+        return item;
+    }
+
+    private static Map<String, Object> falha(String id, JsonNode valor) {
+        conferirItem(id, valor, CAMPOS_FALHA);
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", id);
+        item.put("nome", campoDoItem("nome", () -> nomeDeItem(valor.get("nome"))));
+        item.put("grau", campoDoItem("grau", () -> opcao(obrigatorio(valor.get("grau")), GRAUS_FALHA)));
+        item.put("descricao", campoDoItem("descricao", () -> descricaoDeItem(valor.get("descricao"))));
+        return item;
+    }
+
+    /** O valor é um objeto só com os campos permitidos; o id é opcional, mas tem de ser o do caminho. */
+    private static void conferirItem(String id, JsonNode valor, List<String> permitidos) {
+        if (!valor.isObject()) {
+            throw new IllegalArgumentException("deve ser um objeto, ou null para remover.");
+        }
+        conferirCampos(valor, permitidos);
+        JsonNode idDoCorpo = valor.get("id");
+        if (idDoCorpo != null && !(idDoCorpo.isString() && id.equals(idDoCorpo.stringValue()))) {
+            throw new IllegalArgumentException("id deve ser igual ao do caminho.");
+        }
+    }
+
+    private static void conferirCampos(JsonNode objeto, List<String> permitidos) {
+        if (!permitidos.containsAll(objeto.propertyNames())) {
+            throw new IllegalArgumentException("só aceita os campos " + permitidos + ".");
+        }
+    }
+
+    /** Perícia: qualquer uma que exista na ficha, sem restrição de raça (nem no Olfato). */
+    private static Map<String, Object> base(Ficha ficha, JsonNode valor) {
+        if (!valor.isObject()) {
+            throw new IllegalArgumentException("deve ser um objeto com tipo e nome.");
+        }
+        conferirCampos(valor, CAMPOS_BASE);
+        String tipo = campoDoItem("tipo",
+            () -> enumeracao(obrigatorio(valor.get("tipo")), TipoBaseHabilidade.class, false));
+        String nome = campoDoItem("nome", () -> {
+            JsonNode texto = obrigatorio(valor.get("nome"));
+            if (TipoBaseHabilidade.valueOf(tipo) == TipoBaseHabilidade.ATRIBUTO) {
+                return opcao(texto, FichaEstado.ATRIBUTOS);
+            }
+            if (!texto.isString()
+                    || ficha.getPericias().stream().noneMatch(p -> p.getNome().equals(texto.stringValue()))) {
+                throw new IllegalArgumentException("deve ser o nome de uma perícia da ficha.");
+            }
+            return texto.stringValue();
+        });
+
+        Map<String, Object> base = new LinkedHashMap<>();
+        base.put("tipo", tipo);
+        base.put("nome", nome);
+        return base;
+    }
+
+    private static String nomeDeItem(JsonNode valor) {
+        String nome = textoSemPontas(obrigatorio(valor), FichaLimites.HABILIDADE_NOME_MAXIMO);
+        if (nome.isEmpty()) {
+            throw new IllegalArgumentException("não pode ficar em branco.");
+        }
+        return nome;
+    }
+
+    /** Ausente ou null grava "". */
+    private static String descricaoDeItem(JsonNode valor) {
+        return valor == null || valor.isNull()
+            ? ""
+            : textoSemPontas(valor, FichaLimites.HABILIDADE_DESCRICAO_MAXIMA);
+    }
+
+    /** Texto sem os espaços das pontas. O caractere nulo é recusado: o jsonb do Postgres não o aceita. */
+    private static String textoSemPontas(JsonNode valor, int maximo) {
+        if (!valor.isString()) {
+            throw new IllegalArgumentException("deve ser um texto.");
+        }
+        String texto = valor.stringValue().strip();
+        if (texto.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("não pode ter o caractere nulo.");
+        }
+        if (texto.length() > maximo) {
+            throw new IllegalArgumentException("deve ter no máximo " + maximo + " caracteres.");
+        }
+        return texto;
+    }
+
+    private static JsonNode obrigatorio(JsonNode valor) {
+        if (valor == null) {
+            throw new IllegalArgumentException("é obrigatório.");
+        }
+        return valor;
+    }
+
+    /** Lê um campo de dentro do item e põe o nome dele na frente da mensagem de erro. */
+    private static <T> T campoDoItem(String nome, Supplier<T> ler) {
+        try {
+            return ler.get();
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(nome + ": " + e.getMessage());
+        }
     }
 
     private static Boolean booleano(JsonNode valor) {
@@ -505,6 +670,113 @@ public class FichaPatchAplicador {
     @SuppressWarnings("unchecked")
     private static Alvo alvoRunas() {
         return alvoMarca(FichaEstado.Marca::getRunas, (m, v) -> m.setRunas((List<String>) v));
+    }
+
+    /** Uma lista do estado com itens por id, e a conversão entre o item e o Map gravado no log. */
+    private record ListaDeItens<T>(String nome,
+                                   Function<FichaEstado, List<T>> ler,
+                                   BiConsumer<FichaEstado, List<T>> definir,
+                                   Function<T, String> id,
+                                   Function<T, Map<String, Object>> paraMapa,
+                                   Function<Map<String, Object>, T> deMapa) {
+
+        /** Lista null (estado antigo) vale como vazia. */
+        List<T> itens(FichaEstado estado) {
+            List<T> itens = ler.apply(estado);
+            return itens == null ? List.of() : itens;
+        }
+    }
+
+    private static final ListaDeItens<FichaEstado.Habilidade> LISTA_HABILIDADES = new ListaDeItens<>("habilidades",
+        FichaEstado::getHabilidades, FichaEstado::setHabilidades, FichaEstado.Habilidade::getId,
+        FichaPatchAplicador::mapaDaHabilidade, FichaPatchAplicador::habilidadeDoMapa);
+
+    private static final ListaDeItens<FichaEstado.Falha> LISTA_FALHAS = new ListaDeItens<>("falhas",
+        FichaEstado::getFalhas, FichaEstado::setFalhas, FichaEstado.Falha::getId,
+        FichaPatchAplicador::mapaDaFalha, FichaPatchAplicador::falhaDoMapa);
+
+    private static <T> Set<String> idsAtuais(Ficha ficha, ListaDeItens<T> lista) {
+        Set<String> ids = new HashSet<>();
+        lista.itens(ficha.getEstado()).forEach(item -> ids.add(lista.id().apply(item)));
+        return ids;
+    }
+
+    /** Um item da lista: null remove, id novo vai para o fim, id existente é trocado na mesma posição. */
+    @SuppressWarnings("unchecked")
+    private static <T> Alvo alvoItem(ListaDeItens<T> lista, String id) {
+        return alvoEstado(
+            e -> lista.itens(e).stream()
+                .filter(item -> id.equals(lista.id().apply(item)))
+                .findFirst()
+                .map(lista.paraMapa())
+                .orElse(null),
+            (e, v) -> {
+                List<T> nova = new ArrayList<>(lista.itens(e));
+                if (v == null) {
+                    nova.removeIf(item -> id.equals(lista.id().apply(item)));
+                } else {
+                    T item = lista.deMapa().apply((Map<String, Object>) v);
+                    int posicao = nova.stream().map(lista.id()).toList().indexOf(id);
+                    if (posicao < 0) {
+                        nova.add(item);
+                    } else {
+                        nova.set(posicao, item);
+                    }
+                }
+                lista.definir().accept(e, nova);
+            });
+    }
+
+    // Os Maps abaixo têm as mesmas chaves e tipos que o JSON do log devolve ao ser lido do banco.
+
+    private static Map<String, Object> mapaDaHabilidade(FichaEstado.Habilidade habilidade) {
+        Map<String, Object> base = new LinkedHashMap<>();
+        base.put("tipo", nomeOuNull(habilidade.getBase().getTipo()));
+        base.put("nome", habilidade.getBase().getNome());
+
+        Map<String, Object> mapa = new LinkedHashMap<>();
+        mapa.put("id", habilidade.getId());
+        mapa.put("nome", habilidade.getNome());
+        mapa.put("grau", nomeOuNull(habilidade.getGrau()));
+        mapa.put("passiva", habilidade.isPassiva());
+        mapa.put("base", base);
+        mapa.put("descricao", habilidade.getDescricao());
+        return mapa;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static FichaEstado.Habilidade habilidadeDoMapa(Map<String, Object> mapa) {
+        Map<String, Object> mapaDaBase = (Map<String, Object>) mapa.get("base");
+        FichaEstado.BaseHabilidade base = new FichaEstado.BaseHabilidade();
+        base.setTipo(TipoBaseHabilidade.valueOf((String) mapaDaBase.get("tipo")));
+        base.setNome((String) mapaDaBase.get("nome"));
+
+        FichaEstado.Habilidade habilidade = new FichaEstado.Habilidade();
+        habilidade.setId((String) mapa.get("id"));
+        habilidade.setNome((String) mapa.get("nome"));
+        habilidade.setGrau(GrauHabilidade.valueOf((String) mapa.get("grau")));
+        habilidade.setPassiva((Boolean) mapa.get("passiva"));
+        habilidade.setBase(base);
+        habilidade.setDescricao((String) mapa.get("descricao"));
+        return habilidade;
+    }
+
+    private static Map<String, Object> mapaDaFalha(FichaEstado.Falha falha) {
+        Map<String, Object> mapa = new LinkedHashMap<>();
+        mapa.put("id", falha.getId());
+        mapa.put("nome", falha.getNome());
+        mapa.put("grau", nomeOuNull(falha.getGrau()));
+        mapa.put("descricao", falha.getDescricao());
+        return mapa;
+    }
+
+    private static FichaEstado.Falha falhaDoMapa(Map<String, Object> mapa) {
+        FichaEstado.Falha falha = new FichaEstado.Falha();
+        falha.setId((String) mapa.get("id"));
+        falha.setNome((String) mapa.get("nome"));
+        falha.setGrau(GrauHabilidade.valueOf((String) mapa.get("grau")));
+        falha.setDescricao((String) mapa.get("descricao"));
+        return falha;
     }
 
     private static Alvo alvoPapelCacador() {
