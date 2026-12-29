@@ -46,6 +46,15 @@ public final class FichaLimites {
     /** Itens em marca.runas (só um teto técnico). */
     public static final int RUNAS_MAXIMAS = 50;
 
+    /** Itens em habilidades e em falhas, cada lista com a sua conta (só um teto técnico). */
+    public static final int HABILIDADES_MAXIMAS = 50;
+
+    /** Caracteres do nome de uma Habilidade ou Falha, sem os espaços das pontas. */
+    public static final int HABILIDADE_NOME_MAXIMO = 80;
+
+    /** Caracteres da descrição de uma Habilidade ou Falha, sem os espaços das pontas. */
+    public static final int HABILIDADE_DESCRICAO_MAXIMA = 2000;
+
     /** Valores aceitos em alcateia.papel. */
     public static final List<String> PAPEIS_ALCATEIA = List.of("membro", "alfa", "alfa-secundario");
 

@@ -67,6 +67,12 @@ public class FichaEstado {
     /** Valor de cada condição do catálogo novo, indexado pela chave. */
     private Map<String, Integer> condicoes;
 
+    /** Na ordem em que foram adicionadas. Sempre trocada por uma lista nova, nunca modificada. */
+    private List<Habilidade> habilidades;
+
+    /** Na ordem em que foram adicionadas. Sempre trocada por uma lista nova, nunca modificada. */
+    private List<Falha> falhas;
+
     /**
      * Criação de personagem. PJ nova: { concluida: false }. Fichas antigas e NPCs: null.
      * Só muda pelo endpoint de conclusão (não está na lista do PATCH).
@@ -126,5 +132,41 @@ public class FichaEstado {
         /** Na ordem enviada, com repetidas. Sempre trocada por uma lista nova, nunca modificada. */
         private List<String> runas;
         private int regeneracao;
+    }
+
+    /** O id (UUID em minúsculas) é criado pelo cliente. */
+    @Getter
+    @Setter
+    @EqualsAndHashCode
+    @ToString
+    public static class Habilidade {
+        private String id;
+        private String nome;
+        private GrauHabilidade grau;
+        private boolean passiva;
+        private BaseHabilidade base;
+        private String descricao;
+    }
+
+    /** Nome exato de uma perícia da ficha ou de um dos ATRIBUTOS, conforme o tipo. */
+    @Getter
+    @Setter
+    @EqualsAndHashCode
+    @ToString
+    public static class BaseHabilidade {
+        private TipoBaseHabilidade tipo;
+        private String nome;
+    }
+
+    /** Como a Habilidade, mas sem passiva, sem base e sem o grau UNICO. */
+    @Getter
+    @Setter
+    @EqualsAndHashCode
+    @ToString
+    public static class Falha {
+        private String id;
+        private String nome;
+        private GrauHabilidade grau;
+        private String descricao;
     }
 }

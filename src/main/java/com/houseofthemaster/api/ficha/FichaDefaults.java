@@ -41,6 +41,8 @@ public final class FichaDefaults {
         estado.setOverrides(new LinkedHashMap<>());
         estado.setRegenOverrides(new LinkedHashMap<>());
         estado.setCondicoes(new LinkedHashMap<>());
+        estado.setHabilidades(new ArrayList<>());
+        estado.setFalhas(new ArrayList<>());
         return estado;
     }
 

@@ -225,6 +225,49 @@ public abstract class FichaPersistenciaCasos {
         assertThat(em.unwrap(Session.class).isDirty()).isFalse();
     }
 
+    @Test
+    void habilidadesFalhasEEventoComObjetoVaoEVoltamIguais() {
+        FichaEstado.BaseHabilidade base = new FichaEstado.BaseHabilidade();
+        base.setTipo(TipoBaseHabilidade.PERICIA);
+        base.setNome("Furtividade");
+        FichaEstado.Habilidade habilidade = new FichaEstado.Habilidade();
+        habilidade.setId("3f0c1c1e-8a55-4d0e-9d0b-0d6a5b7f1a22");
+        habilidade.setNome("Tiro Certeiro");
+        habilidade.setGrau(GrauHabilidade.UNICO);
+        habilidade.setPassiva(true);
+        habilidade.setBase(base);
+        habilidade.setDescricao("linha 1\nlinha 2");
+        FichaEstado.Falha falha = new FichaEstado.Falha();
+        falha.setId("91ab7c3e-0f5d-4b7a-8f43-6c1f0f2f9b10");
+        falha.setNome("Medo de altura");
+        falha.setGrau(GrauHabilidade.GRAU_3);
+        falha.setDescricao("");
+        FichaEstado estado = estadoCompleto();
+        estado.setHabilidades(List.of(habilidade));
+        estado.setFalhas(List.of(falha));
+        Ficha ficha = novaFicha(estado);
+        em.persist(ficha);
+        Map<String, Object> item = Map.of("id", habilidade.getId(), "nome", "Tiro Certeiro", "grau", "UNICO",
+            "passiva", true, "base", Map.of("tipo", "PERICIA", "nome", "Furtividade"),
+            "descricao", "linha 1\nlinha 2");
+        FichaEvento adicionado = evento(ficha, "habilidades." + habilidade.getId(), null, item);
+        FichaEvento removido = evento(ficha, "habilidades." + habilidade.getId(), item, null);
+        em.flush();
+        em.clear();
+
+        FichaEstado lido = em.find(Ficha.class, ficha.getId()).getEstado();
+        assertThat(lido.getHabilidades()).isEqualTo(List.of(habilidade));
+        assertThat(lido.getFalhas()).isEqualTo(List.of(falha));
+
+        FichaEvento adicionadoLido = em.find(FichaEvento.class, adicionado.getId());
+        assertThat(adicionadoLido.getAnterior()).isNull();
+        assertThat(adicionadoLido.getNovo()).isEqualTo(item);
+        FichaEvento removidoLido = em.find(FichaEvento.class, removido.getId());
+        assertThat(removidoLido.getAnterior()).isEqualTo(item);
+        assertThat(removidoLido.getNovo()).isNull();
+        assertThat(em.unwrap(Session.class).isDirty()).isFalse();
+    }
+
     // ---------- Auxiliares ----------
 
     private Ficha novaFicha(FichaEstado estado) {
