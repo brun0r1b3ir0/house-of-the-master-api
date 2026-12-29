@@ -64,7 +64,7 @@ class FichaHabilidadesTest extends FichaTestBase {
         getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.estado.habilidades", hasSize(2)))
-            .andExpect(jsonPath("$.estado.habilidades[0].length()").value(6))
+            .andExpect(jsonPath("$.estado.habilidades[0].length()").value(7))
             .andExpect(jsonPath("$.estado.habilidades[0].id").value(ID_A))
             .andExpect(jsonPath("$.estado.habilidades[0].nome").value("Tiro Certeiro"))
             .andExpect(jsonPath("$.estado.habilidades[0].grau").value("GRAU_2"))
@@ -78,7 +78,7 @@ class FichaHabilidadesTest extends FichaTestBase {
             .andExpect(jsonPath("$.estado.habilidades[1].base.tipo").value("ATRIBUTO"))
             .andExpect(jsonPath("$.estado.habilidades[1].base.nome").value("CON"))
             .andExpect(jsonPath("$.estado.falhas", hasSize(1)))
-            .andExpect(jsonPath("$.estado.falhas[0].length()").value(4))
+            .andExpect(jsonPath("$.estado.falhas[0].length()").value(5))
             .andExpect(jsonPath("$.estado.falhas[0].id").value(ID_C))
             .andExpect(jsonPath("$.estado.falhas[0].nome").value("Medo de altura"))
             .andExpect(jsonPath("$.estado.falhas[0].grau").value("GRAU_3"))
@@ -183,6 +183,102 @@ class FichaHabilidadesTest extends FichaTestBase {
             .andExpect(jsonPath("$.estado.falhas[0].nome").value("Medo"));
     }
 
+    // ---------- Efeito ----------
+
+    @Test
+    void efeitoEDescricaoSaoGravadosSemTrocarUmPeloOutro() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+
+        ops(mesa.jogador1(), mesa, ficha, opTextos("habilidades", ID_A, "\"história H\"", "\"regra H\"") + ","
+            + opTextos("falhas", ID_A, "\"história F\"", "\"regra F\"")).andExpect(status().isOk());
+
+        getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
+            .andExpect(jsonPath("$.estado.habilidades[0].descricao").value("história H"))
+            .andExpect(jsonPath("$.estado.habilidades[0].efeito").value("regra H"))
+            .andExpect(jsonPath("$.estado.falhas[0].descricao").value("história F"))
+            .andExpect(jsonPath("$.estado.falhas[0].efeito").value("regra F"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"habilidades", "falhas"})
+    void efeitoAusenteOuNuloGravaVazioEEspacosDasPontasSaem(String lista) throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+
+        ops(mesa.jogador1(), mesa, ficha, opTextos(lista, ID_A, "\"d\"", null) + ","
+            + opTextos(lista, ID_B, "\"d\"", "null") + ","
+            + opTextos(lista, ID_C, "\"d\"", "\"  linha 1\\n\\n linha 2 \\n\"")).andExpect(status().isOk());
+
+        getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
+            .andExpect(jsonPath("$.estado." + lista + "[*].efeito", contains("", "", "linha 1\n\n linha 2")))
+            .andExpect(jsonPath("$.estado." + lista + "[*].descricao", contains("d", "d", "d")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"habilidades", "falhas"})
+    void efeitoEDescricaoTemCadaUmOSeuLimiteDe2000(String lista) throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        String descricao = "d".repeat(2000);
+        String efeito = "e".repeat(2000);
+
+        ops(mesa.jogador1(), mesa, ficha, opTextos(lista, ID_A, null, "\"" + efeito + "e\""))
+            .andExpect(status().isBadRequest())
+            .andExpect(content().string(containsString("efeito: deve ter no máximo 2000")));
+        conferirListasVazias(mesa.jogador1(), mesa, ficha);
+
+        ops(mesa.jogador1(), mesa, ficha,
+            opTextos(lista, ID_A, "\"" + descricao + "\"", "\"  " + efeito + "  \""))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.estado." + lista + "[0].descricao").value(descricao))
+            .andExpect(jsonPath("$.estado." + lista + "[0].efeito").value(efeito));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"habilidades", "falhas"})
+    void editarSoComDescricaoApagaOEfeitoAnterior(String lista) throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        ops(mesa.jogador1(), mesa, ficha, opTextos(lista, ID_A, "\"antes\"", "\"some na edição\""))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.estado." + lista + "[0].efeito").value("some na edição"));
+
+        ops(mesa.jogador1(), mesa, ficha, opTextos(lista, ID_A, "\"depois\"", null)).andExpect(status().isOk());
+
+        getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
+            .andExpect(jsonPath("$.estado." + lista + "[0].descricao").value("depois"))
+            .andExpect(jsonPath("$.estado." + lista + "[0].efeito").value(""));
+    }
+
+    @Test
+    void itemAntigoSemAChaveEfeitoAbreComVazioEAceitaEdicao() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        // direto no banco, para a chave faltar de verdade
+        assertThat(jdbcTemplate.update("update ficha set estado = ? format json where id = ?", """
+            {"habilidades": [{"id": "%1$s", "nome": "H", "grau": "GRAU_2", "passiva": false, "base": %2$s,
+              "descricao": "dh"}],
+             "falhas": [{"id": "%1$s", "nome": "F", "grau": "GRAU_3", "descricao": "df"}]}
+            """.formatted(ID_A, BASE), UUID.fromString(ficha))).isEqualTo(1);
+
+        getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.estado.habilidades[0].descricao").value("dh"))
+            .andExpect(jsonPath("$.estado.habilidades[0].efeito").value(""))
+            .andExpect(jsonPath("$.estado.falhas[0].descricao").value("df"))
+            .andExpect(jsonPath("$.estado.falhas[0].efeito").value(""));
+
+        ops(mesa.jogador1(), mesa, ficha, opTextos("habilidades", ID_A, "\"dh\"", "\"eh\"") + ","
+            + opTextos("falhas", ID_A, "\"df\"", "\"ef\"")).andExpect(status().isOk());
+
+        getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
+            .andExpect(jsonPath("$.estado.habilidades[*].efeito", contains("eh")))
+            .andExpect(jsonPath("$.estado.habilidades[*].descricao", contains("dh")))
+            .andExpect(jsonPath("$.estado.falhas[*].efeito", contains("ef")))
+            .andExpect(jsonPath("$.estado.falhas[*].descricao", contains("df")));
+    }
+
     @Test
     void mesmoIdNasDuasListasSaoItensIndependentes() throws Exception {
         Mesa mesa = montarMesa();
@@ -248,6 +344,9 @@ class FichaHabilidadesTest extends FichaTestBase {
         habilidades | {"nome": "A", "grau": "GRAU_2", "passiva": false, "base": %B, "descricao": "a\\u0000b"}
         habilidades | {"nome": "A", "grau": "GRAU_2", "passiva": false, "base": %B, "descricao": 5}
         habilidades | {"nome": "A", "grau": "GRAU_2", "passiva": false, "base": %B, "descricao": ["x"]}
+        habilidades | {"nome": "A", "grau": "GRAU_2", "passiva": false, "base": %B, "efeito": "a\\u0000b"}
+        habilidades | {"nome": "A", "grau": "GRAU_2", "passiva": false, "base": %B, "efeito": 5}
+        habilidades | {"nome": "A", "grau": "GRAU_2", "passiva": false, "base": %B, "efeito": ["x"]}
         habilidades | {"nome": "A", "passiva": false, "base": %B}
         habilidades | {"nome": "A", "grau": null, "passiva": false, "base": %B}
         habilidades | {"nome": "A", "grau": "GRAU_4", "passiva": false, "base": %B}
@@ -285,6 +384,9 @@ class FichaHabilidadesTest extends FichaTestBase {
         falhas      | {"nome": "  ", "grau": "GRAU_3"}
         falhas      | {"nome": "a\\u0000b", "grau": "GRAU_3"}
         falhas      | {"nome": "A", "grau": "GRAU_3", "descricao": "\\u0000"}
+        falhas      | {"nome": "A", "grau": "GRAU_3", "efeito": "a\\u0000b"}
+        falhas      | {"nome": "A", "grau": "GRAU_3", "efeito": 5}
+        falhas      | {"nome": "A", "grau": "GRAU_3", "efeito": ["x"]}
         falhas      | {"nome": "A"}
         falhas      | {"nome": "A", "grau": "grau_3"}
         falhas      | {"nome": "A", "grau": "UNICO"}
@@ -501,6 +603,14 @@ class FichaHabilidadesTest extends FichaTestBase {
 
     private static String itemFalha(String nome) {
         return "{\"nome\": \"%s\", \"grau\": \"GRAU_3\"}".formatted(nome);
+    }
+
+    /** Op com um item válido; descricaoJson e efeitoJson são o JSON do valor, ou null (Java) para não mandar o campo. */
+    private static String opTextos(String lista, String id, String descricaoJson, String efeitoJson) {
+        String item = lista.equals("falhas") ? itemFalha("X") : itemHabilidade("X");
+        String textos = (descricaoJson == null ? "" : ", \"descricao\": " + descricaoJson)
+            + (efeitoJson == null ? "" : ", \"efeito\": " + efeitoJson);
+        return opJson(lista + "." + id, item.substring(0, item.length() - 1) + textos + "}");
     }
 
     private static String opJson(String campo, String valorJson) {

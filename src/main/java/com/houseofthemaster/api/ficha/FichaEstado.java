@@ -146,6 +146,8 @@ public class FichaEstado {
         private boolean passiva;
         private BaseHabilidade base;
         private String descricao;
+        /** Começa em "": itens gravados antes deste campo não têm a chave, e aí o Jackson não chama o setter. */
+        private String efeito = "";
     }
 
     /** Nome exato de uma perícia da ficha ou de um dos ATRIBUTOS, conforme o tipo. */
@@ -168,5 +170,7 @@ public class FichaEstado {
         private String nome;
         private GrauHabilidade grau;
         private String descricao;
+        /** Começa em "": itens gravados antes deste campo não têm a chave, e aí o Jackson não chama o setter. */
+        private String efeito = "";
     }
 }

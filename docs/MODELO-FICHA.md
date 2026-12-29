@@ -73,11 +73,18 @@ Só dados que alguém digitou. **Nada calculado é salvo** (efetivo, ½, ⅕, PV
       "grau": "GRAU_2",
       "passiva": false,
       "base": { "tipo": "PERICIA", "nome": "Furtividade" },
-      "descricao": "Privilegiado no primeiro disparo."
+      "descricao": "Aprendeu a atirar com o avô.",
+      "efeito": "Privilegiado no primeiro disparo."
     }
   ],
   "falhas": [
-    { "id": "91ab7c3e-0f5d-4b7a-8f43-6c1f0f2f9b10", "nome": "Medo de altura", "grau": "GRAU_3", "descricao": "" }
+    {
+      "id": "91ab7c3e-0f5d-4b7a-8f43-6c1f0f2f9b10",
+      "nome": "Medo de altura",
+      "grau": "GRAU_3",
+      "descricao": "Caiu de um telhado quando criança.",
+      "efeito": "Desprivilegiado em Escalar acima de 3 m."
+    }
   ],
   "criacao":     { "concluida": false }
 }
@@ -90,6 +97,8 @@ Só dados que alguém digitou. **Nada calculado é salvo** (efetivo, ½, ⅕, PV
 `marca` (A Marca do Caçador) e `abates` são só guardados: o servidor não sobe o nível da Marca, não calcula bônus nem EH e não conta turnos. Quem coordena `marca.nivel` e `abates` é a tela.
 
 `habilidades` e `falhas` valem em qualquer raça e começam vazias (`[]`). São só guardadas: EH, custo em PE, valor mínimo da base, Classes e as regras de Aprimorar e Degradar ficam na tela, e a exclusividade do Grau Único é controlada pelo Mestre. O `id` é criado pelo cliente. Ao renomear perícias do catálogo, a migration precisa atualizar também `habilidades[].base.nome`.
+
+Itens gravados antes de existir o campo `efeito` não têm essa chave no banco, e não há migration para eles: a leitura devolve `"efeito": ""`. Só abrir a ficha não a regrava; a chave passa a existir no banco na próxima vez que o estado da ficha for gravado. Reenviar o mesmo item sem `efeito` (ou com `""`) não gera evento. Eventos antigos do log continuam sem a chave.
 
 `criacao` (criação de personagem):
 - PJ nova: `{ "concluida": false }` (o front mostra "Criação não concluída"). NPCs e fichas antigas: ausente/`null`.
@@ -258,12 +267,13 @@ PATCH recebe uma lista de operações, cada uma com **campo da lista permitida**
 | `nome` | as duas | obrigatório, texto de 1 a 80 caracteres |
 | `grau` | as duas | obrigatório: `GRAU_3`, `GRAU_2`, `GRAU_1`, `ESPECIAL`; `UNICO` só em Habilidades |
 | `descricao` | as duas | opcional, texto de até 2000 caracteres; ausente ou `null` grava `""` |
+| `efeito` | as duas | igual a `descricao`, com o seu próprio limite de 2000 |
 | `passiva` | só Habilidades | obrigatório, `true` / `false` |
 | `base` | só Habilidades | obrigatório, `{ "tipo", "nome" }`: `PERICIA` com o nome exato de uma perícia da ficha (sem restrição de raça, nem no Olfato), ou `ATRIBUTO` com um dos 8 atributos |
 
 - O `<id>` do caminho é um UUID 8-4-4-4-12, só minúsculas. As duas listas são independentes: o mesmo id pode existir nas duas.
-- Id novo vai para o fim da lista; id existente troca o item inteiro na mesma posição. Remover um id que não existe não é erro e não muda nada.
-- `nome` e `descricao`: os espaços das pontas são retirados e não contam no limite; quebras de linha no meio são mantidas; o caractere nulo (`\u0000`) é 400.
+- Id novo vai para o fim da lista; id existente troca o item inteiro na mesma posição (editar sem mandar `descricao` ou `efeito` grava `""`). Remover um id que não existe não é erro e não muda nada.
+- `nome`, `descricao` e `efeito`: os espaços das pontas são retirados e não contam no limite; quebras de linha no meio são mantidas; o caractere nulo (`\u0000`) é 400.
 - O teto de 50 itens segue a ordem das ops: com a lista cheia, remover e depois adicionar passa; adicionar antes de remover dá 400. Editar não conta como adicionar.
 - Trocar de raça não altera `habilidades` nem `falhas`: a tela manda a op de `raca` e as remoções no mesmo PATCH.
 - Log: um evento por item (`habilidades.<id>`), com `anterior` e `novo` iguais ao item inteiro, ou `null` quando ele não existia ou foi removido.

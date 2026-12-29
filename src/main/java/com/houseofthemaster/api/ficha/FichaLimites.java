@@ -52,8 +52,8 @@ public final class FichaLimites {
     /** Caracteres do nome de uma Habilidade ou Falha, sem os espaços das pontas. */
     public static final int HABILIDADE_NOME_MAXIMO = 80;
 
-    /** Caracteres da descrição de uma Habilidade ou Falha, sem os espaços das pontas. */
-    public static final int HABILIDADE_DESCRICAO_MAXIMA = 2000;
+    /** Caracteres da descrição e do efeito de uma Habilidade ou Falha, cada um com a sua conta, sem os espaços das pontas. */
+    public static final int HABILIDADE_TEXTO_MAXIMO = 2000;
 
     /** Valores aceitos em alcateia.papel. */
     public static final List<String> PAPEIS_ALCATEIA = List.of("membro", "alfa", "alfa-secundario");
