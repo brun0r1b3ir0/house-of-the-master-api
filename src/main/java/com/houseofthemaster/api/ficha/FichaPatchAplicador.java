@@ -35,8 +35,9 @@ public class FichaPatchAplicador {
     /** Id de Habilidade ou Falha: UUID 8-4-4-4-12, só minúsculas. */
     static final Pattern ID_ITEM = Pattern.compile("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$");
 
-    private static final List<String> CAMPOS_HABILIDADE = List.of("id", "nome", "grau", "passiva", "base", "descricao");
-    private static final List<String> CAMPOS_FALHA = List.of("id", "nome", "grau", "descricao");
+    private static final List<String> CAMPOS_HABILIDADE =
+        List.of("id", "nome", "grau", "passiva", "base", "descricao", "efeito");
+    private static final List<String> CAMPOS_FALHA = List.of("id", "nome", "grau", "descricao", "efeito");
     private static final List<String> CAMPOS_BASE = List.of("tipo", "nome");
     private static final List<String> GRAUS_HABILIDADE =
         Arrays.stream(GrauHabilidade.values()).map(Enum::name).toList();
@@ -423,7 +424,8 @@ public class FichaPatchAplicador {
         item.put("grau", campoDoItem("grau", () -> opcao(obrigatorio(valor.get("grau")), GRAUS_HABILIDADE)));
         item.put("passiva", campoDoItem("passiva", () -> booleano(obrigatorio(valor.get("passiva")))));
         item.put("base", campoDoItem("base", () -> base(ficha, obrigatorio(valor.get("base")))));
-        item.put("descricao", campoDoItem("descricao", () -> descricaoDeItem(valor.get("descricao"))));
+        item.put("descricao", campoDoItem("descricao", () -> textoDeItem(valor.get("descricao"))));
+        item.put("efeito", campoDoItem("efeito", () -> textoDeItem(valor.get("efeito"))));
         return item;
     }
 
@@ -433,7 +435,8 @@ public class FichaPatchAplicador {
         item.put("id", id);
         item.put("nome", campoDoItem("nome", () -> nomeDeItem(valor.get("nome"))));
         item.put("grau", campoDoItem("grau", () -> opcao(obrigatorio(valor.get("grau")), GRAUS_FALHA)));
-        item.put("descricao", campoDoItem("descricao", () -> descricaoDeItem(valor.get("descricao"))));
+        item.put("descricao", campoDoItem("descricao", () -> textoDeItem(valor.get("descricao"))));
+        item.put("efeito", campoDoItem("efeito", () -> textoDeItem(valor.get("efeito"))));
         return item;
     }
 
@@ -489,11 +492,11 @@ public class FichaPatchAplicador {
         return nome;
     }
 
-    /** Ausente ou null grava "". */
-    private static String descricaoDeItem(JsonNode valor) {
+    /** Descrição ou efeito: ausente ou null grava "". */
+    private static String textoDeItem(JsonNode valor) {
         return valor == null || valor.isNull()
             ? ""
-            : textoSemPontas(valor, FichaLimites.HABILIDADE_DESCRICAO_MAXIMA);
+            : textoSemPontas(valor, FichaLimites.HABILIDADE_TEXTO_MAXIMO);
     }
 
     /** Texto sem os espaços das pontas. O caractere nulo é recusado: o jsonb do Postgres não o aceita. */
@@ -741,6 +744,7 @@ public class FichaPatchAplicador {
         mapa.put("passiva", habilidade.isPassiva());
         mapa.put("base", base);
         mapa.put("descricao", habilidade.getDescricao());
+        mapa.put("efeito", habilidade.getEfeito());
         return mapa;
     }
 
@@ -758,6 +762,7 @@ public class FichaPatchAplicador {
         habilidade.setPassiva((Boolean) mapa.get("passiva"));
         habilidade.setBase(base);
         habilidade.setDescricao((String) mapa.get("descricao"));
+        habilidade.setEfeito((String) mapa.get("efeito"));
         return habilidade;
     }
 
@@ -767,6 +772,7 @@ public class FichaPatchAplicador {
         mapa.put("nome", falha.getNome());
         mapa.put("grau", nomeOuNull(falha.getGrau()));
         mapa.put("descricao", falha.getDescricao());
+        mapa.put("efeito", falha.getEfeito());
         return mapa;
     }
 
@@ -776,6 +782,7 @@ public class FichaPatchAplicador {
         falha.setNome((String) mapa.get("nome"));
         falha.setGrau(GrauHabilidade.valueOf((String) mapa.get("grau")));
         falha.setDescricao((String) mapa.get("descricao"));
+        falha.setEfeito((String) mapa.get("efeito"));
         return falha;
     }
 

@@ -16,6 +16,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasSize;
@@ -48,6 +50,9 @@ class FichaEventoTest extends FichaTestBase {
             return new RelogioAjustavel(T0);
         }
     }
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Autowired
     private RelogioAjustavel relogio;
@@ -560,7 +565,8 @@ class FichaEventoTest extends FichaTestBase {
     private static final String ID_ITEM = "3f0c1c1e-8a55-4d0e-9d0b-0d6a5b7f1a22";
     private static final String HABILIDADE = """
         {"nome": "Tiro Certeiro", "grau": "GRAU_2", "passiva": false,
-         "base": {"tipo": "PERICIA", "nome": "Furtividade"}, "descricao": "Primeiro disparo."}
+         "base": {"tipo": "PERICIA", "nome": "Furtividade"}, "descricao": "Primeiro disparo.",
+         "efeito": "Privilegiado."}
         """;
     private static final String HABILIDADE_EDITADA = """
         {"nome": "Tiro Perfeito", "grau": "GRAU_1", "passiva": true, "base": {"tipo": "ATRIBUTO", "nome": "DES"}}
@@ -581,9 +587,9 @@ class FichaEventoTest extends FichaTestBase {
 
         Map<String, Object> original = Map.of("id", ID_ITEM, "nome", "Tiro Certeiro", "grau", "GRAU_2",
             "passiva", false, "base", Map.of("tipo", "PERICIA", "nome", "Furtividade"),
-            "descricao", "Primeiro disparo.");
+            "descricao", "Primeiro disparo.", "efeito", "Privilegiado.");
         Map<String, Object> editado = Map.of("id", ID_ITEM, "nome", "Tiro Perfeito", "grau", "GRAU_1",
-            "passiva", true, "base", Map.of("tipo", "ATRIBUTO", "nome", "DES"), "descricao", "");
+            "passiva", true, "base", Map.of("tipo", "ATRIBUTO", "nome", "DES"), "descricao", "", "efeito", "");
         eventos(mesa.jogador1(), mesa, ficha, "")
             .andExpect(jsonPath("$", hasSize(3)))
             .andExpect(jsonPath("$[*].campo", contains(campo, campo, campo)))
@@ -607,7 +613,7 @@ class FichaEventoTest extends FichaTestBase {
             .andExpect(jsonPath("$[0].campo").value("falhas." + ID_ITEM))
             .andExpect(jsonPath("$[0].anterior").value(nullValue()))
             .andExpect(jsonPath("$[0].novo").value(equalTo(
-                Map.of("id", ID_ITEM, "nome", "Medo", "grau", "GRAU_3", "descricao", ""))));
+                Map.of("id", ID_ITEM, "nome", "Medo", "grau", "GRAU_3", "descricao", "", "efeito", ""))));
     }
 
     @Test
@@ -658,6 +664,74 @@ class FichaEventoTest extends FichaTestBase {
         eventos(mesa.jogador1(), mesa, ficha, "").andExpect(jsonPath("$", hasSize(2)));
         getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
             .andExpect(jsonPath("$.atualizadaEm").value("2026-10-16T12:00:00Z"));
+    }
+
+    @Test
+    void mudarSoOEfeitoGeraUmEventoComOItemInteiro() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        String falha = "{\"nome\": \"Medo\", \"grau\": \"GRAU_3\", \"descricao\": \"d\", \"efeito\": \"%s\"}";
+        patchOps(mesa.jogador1(), mesa, ficha, itens(HABILIDADE, falha.formatted("antes"))).andExpect(status().isOk());
+        relogio.avancar(Duration.ofSeconds(60));
+
+        patchOps(mesa.jogador1(), mesa, ficha,
+            itens(HABILIDADE.replace("Privilegiado.", "Outro."), falha.formatted("depois"))).andExpect(status().isOk());
+
+        // os dois primeiros são da edição (mesmo instante, em ordem de campo); os outros dois, da criação
+        eventos(mesa.jogador1(), mesa, ficha, "")
+            .andExpect(jsonPath("$", hasSize(4)))
+            .andExpect(jsonPath("$[0].campo").value("falhas." + ID_ITEM))
+            .andExpect(jsonPath("$[0].anterior").value(equalTo(mapaDaFalha("antes"))))
+            .andExpect(jsonPath("$[0].novo").value(equalTo(mapaDaFalha("depois"))))
+            .andExpect(jsonPath("$[1].campo").value("habilidades." + ID_ITEM))
+            .andExpect(jsonPath("$[1].anterior").value(equalTo(mapaDaHabilidade("Privilegiado."))))
+            .andExpect(jsonPath("$[1].novo").value(equalTo(mapaDaHabilidade("Outro."))));
+    }
+
+    @Test
+    void reenviarItemAntigoSemAChaveEfeitoNaoGeraEventoNemAvancaAtualizadaEm() throws Exception {
+        Mesa mesa = montarMesa();
+        String ficha = criarFicha(mesa.jogador1(), mesa.campanhaId(), TipoFicha.PJ, "Ezra");
+        String habilidade = """
+            {"nome": "Tiro Certeiro", "grau": "GRAU_2", "passiva": false,
+             "base": {"tipo": "PERICIA", "nome": "Furtividade"}, "descricao": "Primeiro disparo."%s}""";
+        String falha = "{\"nome\": \"Medo\", \"grau\": \"GRAU_3\", \"descricao\": \"d\"%s}";
+        String id = "{\"id\": \"" + ID_ITEM + "\", ";
+        // direto no banco, para a chave faltar de verdade
+        assertThat(jdbcTemplate.update("update ficha set estado = ? format json where id = ?",
+            "{\"habilidades\": [" + habilidade.formatted("").replaceFirst("\\{", id)
+                + "], \"falhas\": [" + falha.formatted("").replaceFirst("\\{", id) + "]}",
+            UUID.fromString(ficha))).isEqualTo(1);
+        relogio.avancar(Duration.ofSeconds(60));
+
+        for (String efeito : new String[] {"", ", \"efeito\": null", ", \"efeito\": \"\""}) {
+            patchOps(mesa.jogador1(), mesa, ficha, itens(habilidade.formatted(efeito), falha.formatted(efeito)))
+                .andExpect(status().isOk());
+        }
+
+        eventos(mesa.jogador1(), mesa, ficha, "").andExpect(jsonPath("$", hasSize(0)));
+        getFicha(mesa.jogador1(), mesa.campanhaId(), ficha)
+            .andExpect(jsonPath("$.atualizadaEm").value("2026-10-16T12:00:00Z"));
+
+        // editar com efeito funciona, e o anterior do evento já vem com a chave
+        patchOps(mesa.jogador1(), mesa, ficha, itens(habilidade.formatted(", \"efeito\": \"Novo.\""),
+            falha.formatted(", \"efeito\": \"novo\""))).andExpect(status().isOk());
+        eventos(mesa.jogador1(), mesa, ficha, "")
+            .andExpect(jsonPath("$", hasSize(2)))
+            .andExpect(jsonPath("$[0].anterior").value(equalTo(mapaDaFalha(""))))
+            .andExpect(jsonPath("$[0].novo").value(equalTo(mapaDaFalha("novo"))))
+            .andExpect(jsonPath("$[1].anterior").value(equalTo(mapaDaHabilidade(""))))
+            .andExpect(jsonPath("$[1].novo").value(equalTo(mapaDaHabilidade("Novo."))));
+    }
+
+    private static Map<String, Object> mapaDaHabilidade(String efeito) {
+        return Map.of("id", ID_ITEM, "nome", "Tiro Certeiro", "grau", "GRAU_2", "passiva", false,
+            "base", Map.of("tipo", "PERICIA", "nome", "Furtividade"), "descricao", "Primeiro disparo.",
+            "efeito", efeito);
+    }
+
+    private static Map<String, Object> mapaDaFalha(String efeito) {
+        return Map.of("id", ID_ITEM, "nome", "Medo", "grau", "GRAU_3", "descricao", "d", "efeito", efeito);
     }
 
     private static String itens(String habilidade, String falha) {

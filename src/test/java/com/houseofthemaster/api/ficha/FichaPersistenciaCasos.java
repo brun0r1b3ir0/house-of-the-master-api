@@ -237,11 +237,13 @@ public abstract class FichaPersistenciaCasos {
         habilidade.setPassiva(true);
         habilidade.setBase(base);
         habilidade.setDescricao("linha 1\nlinha 2");
+        habilidade.setEfeito("efeito 1\nefeito 2");
         FichaEstado.Falha falha = new FichaEstado.Falha();
         falha.setId("91ab7c3e-0f5d-4b7a-8f43-6c1f0f2f9b10");
         falha.setNome("Medo de altura");
         falha.setGrau(GrauHabilidade.GRAU_3);
         falha.setDescricao("");
+        falha.setEfeito("Desprivilegiado em Escalar.");
         FichaEstado estado = estadoCompleto();
         estado.setHabilidades(List.of(habilidade));
         estado.setFalhas(List.of(falha));
@@ -249,7 +251,7 @@ public abstract class FichaPersistenciaCasos {
         em.persist(ficha);
         Map<String, Object> item = Map.of("id", habilidade.getId(), "nome", "Tiro Certeiro", "grau", "UNICO",
             "passiva", true, "base", Map.of("tipo", "PERICIA", "nome", "Furtividade"),
-            "descricao", "linha 1\nlinha 2");
+            "descricao", "linha 1\nlinha 2", "efeito", "efeito 1\nefeito 2");
         FichaEvento adicionado = evento(ficha, "habilidades." + habilidade.getId(), null, item);
         FichaEvento removido = evento(ficha, "habilidades." + habilidade.getId(), item, null);
         em.flush();
@@ -268,7 +270,41 @@ public abstract class FichaPersistenciaCasos {
         assertThat(em.unwrap(Session.class).isDirty()).isFalse();
     }
 
+    @Test
+    void itensGravadosSemAChaveEfeitoSaoLidosComVazioESemSujarASessao() {
+        Ficha ficha = novaFicha(estadoCompleto());
+        em.persist(ficha);
+        em.flush();
+        em.clear();
+        // direto no banco, para a chave faltar de verdade (pela entidade ela seria gravada)
+        int linhas = em.createNativeQuery("update ficha set estado = " + parametroJson() + " where id = ?2")
+            .setParameter(1, """
+                {"habilidades": [{"id": "3f0c1c1e-8a55-4d0e-9d0b-0d6a5b7f1a22", "nome": "Tiro", "grau": "GRAU_2",
+                   "passiva": false, "base": {"tipo": "PERICIA", "nome": "Furtividade"}, "descricao": "dh"}],
+                 "falhas": [{"id": "91ab7c3e-0f5d-4b7a-8f43-6c1f0f2f9b10", "nome": "Medo", "grau": "GRAU_3",
+                   "descricao": "df"}]}
+                """)
+            .setParameter(2, ficha.getId())
+            .executeUpdate();
+        assertThat(linhas).isEqualTo(1);
+
+        FichaEstado lido = em.find(Ficha.class, ficha.getId()).getEstado();
+
+        assertThat(lido.getHabilidades()).singleElement().satisfies(habilidade -> {
+            assertThat(habilidade.getDescricao()).isEqualTo("dh");
+            assertThat(habilidade.getEfeito()).isEmpty();
+        });
+        assertThat(lido.getFalhas()).singleElement().satisfies(falha -> {
+            assertThat(falha.getDescricao()).isEqualTo("df");
+            assertThat(falha.getEfeito()).isEmpty();
+        });
+        assertThat(em.unwrap(Session.class).isDirty()).isFalse();
+    }
+
     // ---------- Auxiliares ----------
+
+    /** SQL que grava o parâmetro 1 (texto) como JSON na coluna estado; muda entre H2 e Postgres. */
+    protected abstract String parametroJson();
 
     private Ficha novaFicha(FichaEstado estado) {
         Usuario dono = new Usuario();
