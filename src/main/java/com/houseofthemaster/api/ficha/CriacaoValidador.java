@@ -40,7 +40,7 @@ public class CriacaoValidador {
     static final int PERICIAS_DA_PROFISSAO = 7;
     static final int VALOR_FINAL_MAXIMO = 80;
     static final List<String> ATRIBUTOS_PRINCIPAIS = List.of("FOR", "DES", "APA", "EDU", "INT");
-    static final List<String> ATRIBUTOS_SECUNDARIOS = List.of("EDU", "INT");
+    static final List<String> ATRIBUTOS_SECUNDARIOS = List.of("EDU");
 
     /** Resultado validado, pronto para gravar. */
     public record CriacaoValidada(

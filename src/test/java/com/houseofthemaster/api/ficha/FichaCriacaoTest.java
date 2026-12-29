@@ -184,6 +184,7 @@ class FichaCriacaoTest extends FichaTestBase {
             caso("sem profissão", c -> c.remove("profissao"), "Informe a profissão"),
             caso("principal inválido", c -> profissao(c).put("principal", "CON"), "profissao.principal"),
             caso("secundário inválido", c -> profissao(c).put("secundario", "DES"), "profissao.secundario"),
+            caso("INT como secundário", c -> profissao(c).put("secundario", "INT"), "profissao.secundario"),
             caso("6 perícias", c -> pericias(c).remove("Encontrar"), "exatamente 7"),
             caso("perícia repetida", c -> pericias(c).set(pericias(c).indexOf("Encontrar"), "Escutar"), "distintas"),
             caso("perícia inexistente", c -> pericias(c).set(pericias(c).indexOf("Encontrar"), "Atletismo"), "não existe"),
